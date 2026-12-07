@@ -3,6 +3,18 @@
 All notable changes to BriefReady are documented here for Round 2 and Round 3 judging verification.
 
 ## [Unreleased]
+### Added — 2026-12-07 (Phase C: Opt-In Supabase Auth, RLS Brief History & Validation)
+- Added `supabase/migrations/001_briefs_rls.sql` defining the `public.briefs` table with strict owner-only Row-Level Security (`auth.uid() = user_id`).
+- Implemented graceful Supabase SSR helpers (`src/lib/supabase/config.ts`, `client.ts`, `server.ts`), Next.js 16 session refresh (`src/proxy.ts`), PKCE callback (`src/app/auth/callback/route.ts`), and Zod-validated `/api/briefs` + `/api/briefs/[id]` endpoints that preserve Guest Mode when env vars are unset.
+- Added `src/components/workspace/AuthHistoryBar.tsx` integrated into `BriefReadyWorkspace.tsx` for optional magic-link sign-in, saving/updating briefs, and loading/deleting saved history with zero gradients or glassmorphism.
+- Expanded `tests/verifier.test.ts` to 9/9 passing tests covering Guest Mode fallback, saved-brief Zod schemas, and title derivation, verified with `npm run lint`, `npx tsc --noEmit`, and `npm run build`.
+
+### Added — 2026-12-07 (Phase B: Flat Zero-Gradient Split-Pane Workspace UI)
+- Updated `src/app/layout.tsx` and `src/app/globals.css` with `Inter` and `JetBrains Mono` typography on the flat `#F8F9FA` canvas and `#111827` primary ink (zero gradients, zero backdrop blur, zero heavy shadows).
+- Added `src/lib/pipeline/samples.ts` with 3 built-in synthetic samples (`Vague Website DM`, `Half-Specified App Email`, `Messy Redesign Thread`) and `src/lib/workspace-helpers.ts` for non-overlapping highlight segmentation, audit-to-brief synchronization, and Markdown/Plain Text/Email/Chat copy formatting.
+- Built `src/components/workspace/StatusBadge.tsx`, `SourcePane.tsx`, `AuditPanel.tsx`, `BriefEditor.tsx`, `QuestionsPanel.tsx`, and `BriefReadyWorkspace.tsx` wired into `src/app/page.tsx` with WCAG 2.2 AA dual-coded status badges, click-to-scroll quote highlights, inline audit reclassification, and guest-mode zero-login flow.
+- Extended `tests/verifier.test.ts` to 8/8 passing tests covering highlight segmentation, sample coverage, and export formatters.
+
 ### Added — 2026-12-07 (Phase A: 3-Layer Verification Pipeline)
 - Implemented `src/lib/pipeline/hygiene.ts` enforcing `MAX_INPUT_CHARS` (10,000), empty-input checks, `U+E0000`–`U+E007F` Unicode tag stripping on an isolated analysis copy, and `<client_request>` XML delimiter escaping/wrapping (OWASP LLM01).
 - Implemented `src/lib/pipeline/smell-scanner.ts` deterministic ISO/IEC/IEEE 29148 regex scanner with `[start, end]` offsets across vague adjectives/adverbs, comparatives, loopholes, and totality terms.

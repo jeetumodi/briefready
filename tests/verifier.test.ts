@@ -10,12 +10,24 @@ import {
   normalizeLlmExtraction,
 } from "../src/lib/pipeline/llm-client.ts";
 import { InMemoryRateLimiter } from "../src/lib/pipeline/rate-limit.ts";
+import { SYNTHETIC_SAMPLES } from "../src/lib/pipeline/samples.ts";
 import { BRIEF_DOMAIN_KEYS } from "../src/lib/pipeline/schema.ts";
 import { scanRequirementsSmells } from "../src/lib/pipeline/smell-scanner.ts";
 import {
   verifyAndAssemble,
   verifyQuoteSpan,
 } from "../src/lib/pipeline/span-verifier.ts";
+import {
+  SaveBriefPayloadSchema,
+  UpdateBriefPayloadSchema,
+  deriveBriefTitle,
+} from "../src/lib/supabase/briefs-schema.ts";
+import { getSupabaseConfig } from "../src/lib/supabase/config.ts";
+import {
+  buildSourceHighlightSegments,
+  formatBriefAsMarkdown,
+  formatQuestionsForCopy,
+} from "../src/lib/workspace-helpers.ts";
 
 test("1. Exact and normalized substring verification with accurate [start, end] offsets", () => {
   const source =
@@ -407,4 +419,222 @@ test("5. LLM failover chain (Gemini -> Groq -> offline deterministic fallback) a
     capped.prioritized_questions.filter((q) => q.priority === "P1").length,
     5,
   );
+});
+
+test("6. Workspace highlight segmentation, synthetic samples, and Markdown/Email formatters", () => {
+  assert.equal(SYNTHETIC_SAMPLES.length, 3);
+  assert.ok(
+    SYNTHETIC_SAMPLES[0].text.toLowerCase().includes("build a modern website quickly"),
+  );
+
+  const sampleText = "Build a 5-page modern website quickly.";
+  const segments = buildSourceHighlightSegments(
+    sampleText,
+    [
+      {
+        id: "c1",
+        start: 8,
+        end: 29,
+        status: "Confirmed",
+        domainLabel: "Deliverables",
+        summary: "5-page website",
+      },
+      {
+        id: "u1",
+        start: 15,
+        end: 21,
+        status: "Unclear",
+        domainLabel: "Definition of Done",
+        summary: "modern is vague",
+      },
+    ],
+    "u1",
+  );
+
+  // Overlapping highlights must reconstruct the exact input string without duplicating chars.
+  assert.equal(segments.map((s) => s.text).join(""), sampleText);
+  const activeSegment = segments.find((s) => s.text === "modern");
+  assert.equal(activeSegment?.highlight?.id, "u1");
+
+  // Deterministic offline pipeline + formatters.
+  const smells = scanRequirementsSmells(SYNTHETIC_SAMPLES[1].text);
+  assert.ok(smells.length > 0);
+  const verified = verifyAndAssemble({
+    displayText: SYNTHETIC_SAMPLES[1].text,
+    extraction: normalizeLlmExtraction(
+      JSON.stringify({
+        confirmed_items: [
+          {
+            source_quote: "$4,500 USD",
+            domain: "budget_constraints",
+            summary: "Approved budget is $4,500 USD.",
+          },
+        ],
+        unclear_items: [],
+        missing_decisions: [],
+        prioritized_questions: [
+          {
+            id: "q1",
+            priority: "P1",
+            domain: "content_ownership",
+            question: "Who supplies clinic copy?",
+            rationale: "Needed before build.",
+          },
+          {
+            id: "q2",
+            priority: "P1",
+            domain: "timeline",
+            question: "Are there intermediate milestone review dates?",
+            rationale: "Scheduling.",
+          },
+          {
+            id: "q3",
+            priority: "P2",
+            domain: "features",
+            question: "Which EHR vendor must we integrate with?",
+            rationale: "Scope.",
+          },
+          {
+            id: "q4",
+            priority: "P2",
+            domain: "definition_of_done",
+            question: "What page speed target defines fast loading?",
+            rationale: "QA.",
+          },
+        ],
+      }),
+    ),
+    smells,
+    provider: "offline-fallback",
+    model: "deterministic-iso29148-v1",
+    strippedUnicodeTags: 0,
+    escapedDelimiters: 0,
+    latencyMs: 5,
+    warnings: [],
+  });
+
+  const md = formatBriefAsMarkdown(
+    verified.editable_brief,
+    verified.deliverables_checklist,
+  );
+  assert.ok(md.includes("### Budget & Constraints [Confirmed]"));
+  assert.ok(md.includes(UNRESOLVED_FALLBACK));
+
+  const email = formatQuestionsForCopy(verified.prioritized_questions, "email");
+  assert.ok(email.includes("Priority 1"));
+  assert.ok(email.includes("Priority 2"));
+});
+
+test("7. Opt-in Supabase config fallback and saved-brief Zod contracts", () => {
+  const originalUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const originalKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const originalPubKey =
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY;
+
+  try {
+    delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    delete process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY;
+    assert.equal(getSupabaseConfig(), null);
+
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://demo.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon-public-key";
+    assert.deepEqual(getSupabaseConfig(), {
+      url: "https://demo.supabase.co",
+      anonKey: "anon-public-key",
+    });
+  } finally {
+    if (originalUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    else process.env.NEXT_PUBLIC_SUPABASE_URL = originalUrl;
+    if (originalKey === undefined)
+      delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    else process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = originalKey;
+    if (originalPubKey === undefined)
+      delete process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY;
+    else
+      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY = originalPubKey;
+  }
+
+  assert.equal(
+    deriveBriefTitle("\n\n  Build a 5-page bakery site   \nSecond line"),
+    "Build a 5-page bakery site",
+  );
+  assert.equal(deriveBriefTitle("   "), "Untitled Client Brief");
+
+  // Update schema requires at least one field.
+  assert.equal(UpdateBriefPayloadSchema.safeParse({}).success, false);
+  assert.equal(
+    UpdateBriefPayloadSchema.safeParse({ title: "Bakery Refresh" }).success,
+    true,
+  );
+
+  // Save schema validates complete verified brief payloads and strips unknown user_id fields.
+  const sourceText = "Build a 5-page site for $3,000 by May 10, 2027.";
+  const smells = scanRequirementsSmells(sourceText);
+  const verified = verifyAndAssemble({
+    displayText: sourceText,
+    extraction: normalizeLlmExtraction(
+      JSON.stringify({
+        confirmed_items: [
+          {
+            source_quote: "5-page site",
+            domain: "deliverables",
+            summary: "5-page site",
+            deliverable_candidate: "5-page site",
+          },
+        ],
+        unclear_items: [],
+        missing_decisions: [],
+        prioritized_questions: [
+          {
+            id: "q1",
+            priority: "P1",
+            domain: "approver_roles",
+            question: "Who signs off on deliverables?",
+            rationale: "Sign-off owner",
+          },
+          {
+            id: "q2",
+            priority: "P2",
+            domain: "content_ownership",
+            question: "Who supplies copy?",
+            rationale: "Assets",
+          },
+          {
+            id: "q3",
+            priority: "P2",
+            domain: "features",
+            question: "Any interactive forms?",
+            rationale: "Scope",
+          },
+          {
+            id: "q4",
+            priority: "P2",
+            domain: "definition_of_done",
+            question: "Any target browsers?",
+            rationale: "QA",
+          },
+        ],
+      }),
+    ),
+    smells,
+    provider: "offline-fallback",
+    model: "deterministic-iso29148-v1",
+    strippedUnicodeTags: 0,
+    escapedDelimiters: 0,
+    latencyMs: 4,
+    warnings: [],
+  });
+
+  const parsedSave = SaveBriefPayloadSchema.safeParse({
+    title: "Bakery Site",
+    raw_text: sourceText,
+    analysis_json: verified,
+    editable_brief_json: verified.editable_brief,
+    deliverables_json: verified.deliverables_checklist,
+    questions_json: verified.prioritized_questions,
+    user_id: "00000000-0000-0000-0000-000000000000",
+  });
+  assert.equal(parsedSave.success, true);
+  assert.equal("user_id" in parsedSave.data, false);
 });

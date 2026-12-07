@@ -1,0 +1,735 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import {
+  CheckSquare,
+  ClipboardList,
+  FileCheck2,
+  ListChecks,
+  MessageSquareQuote,
+  ShieldCheck,
+} from "lucide-react";
+import { UNRESOLVED_FALLBACK } from "@/lib/pipeline/hygiene";
+import {
+  BRIEF_DOMAIN_MAP,
+  type AuditStatus,
+  type BriefDomainKey,
+  type EditableBrief,
+  type PrioritizedQuestion,
+  type QuestionPriority,
+  type VerifiedAnalysisResult,
+  type VerifiedConfirmedItem,
+  type VerifiedUnclearItem,
+} from "@/lib/pipeline/schema";
+import type { SmellMatch } from "@/lib/pipeline/smell-scanner";
+import {
+  extractMissingDecisionsWithIds,
+  syncBriefAfterAuditChange,
+  type SourceHighlightSpan,
+  type UiDeliverableChecklistItem,
+  type UiMissingDecision,
+} from "@/lib/workspace-helpers";
+import type { SavedBriefRecord } from "@/lib/supabase/briefs-schema";
+import { AuditPanel } from "./AuditPanel";
+import { AuthHistoryBar } from "./AuthHistoryBar";
+import { BriefEditor } from "./BriefEditor";
+import { QuestionsPanel } from "./QuestionsPanel";
+import { SourcePane } from "./SourcePane";
+import { StatusBadge } from "./StatusBadge";
+
+type WorkspaceTab = "audit" | "brief" | "questions";
+
+function formatProviderLabel(meta: VerifiedAnalysisResult["meta"]): string {
+  switch (meta.provider) {
+    case "gemini":
+      return `Gemini (${meta.model})`;
+    case "groq":
+      return `Groq Failover (${meta.model})`;
+    case "offline-fallback":
+      return "Offline Deterministic Fallback";
+  }
+}
+
+export function BriefReadyWorkspace() {
+  const [rawInput, setRawInput] = useState("");
+  const [isEditingInput, setIsEditingInput] = useState(true);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const [analysisMeta, setAnalysisMeta] = useState<
+    VerifiedAnalysisResult["meta"] | null
+  >(null);
+  const [displayText, setDisplayText] = useState<string | null>(null);
+  const [smellMatches, setSmellMatches] = useState<SmellMatch[]>([]);
+  const [confirmedItems, setConfirmedItems] = useState<VerifiedConfirmedItem[]>(
+    [],
+  );
+  const [unclearItems, setUnclearItems] = useState<VerifiedUnclearItem[]>([]);
+  const [missingDecisions, setMissingDecisions] = useState<UiMissingDecision[]>(
+    [],
+  );
+  const [editableBrief, setEditableBrief] = useState<EditableBrief | null>(
+    null,
+  );
+  const [manuallyEditedDomains, setManuallyEditedDomains] = useState<
+    Set<BriefDomainKey>
+  >(new Set());
+  const [checklist, setChecklist] = useState<UiDeliverableChecklistItem[]>([]);
+  const [questions, setQuestions] = useState<PrioritizedQuestion[]>([]);
+
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>("audit");
+  const [activeHighlightId, setActiveHighlightId] = useState<string | null>(
+    null,
+  );
+  const [lastAnalysisResult, setLastAnalysisResult] =
+    useState<VerifiedAnalysisResult | null>(null);
+  const [activeSavedBriefId, setActiveSavedBriefId] = useState<string | null>(
+    null,
+  );
+
+  const highlights: SourceHighlightSpan[] = useMemo(() => {
+    const confirmedSpans: SourceHighlightSpan[] = confirmedItems.map((item) => ({
+      id: item.id,
+      start: item.start,
+      end: item.end,
+      status: "Confirmed",
+      domainLabel: BRIEF_DOMAIN_MAP[item.domain].label,
+      summary: item.summary,
+    }));
+
+    const unclearSpans: SourceHighlightSpan[] = unclearItems.map((item) => ({
+      id: item.id,
+      start: item.start,
+      end: item.end,
+      status: "Unclear",
+      domainLabel: BRIEF_DOMAIN_MAP[item.domain].label,
+      summary: item.summary,
+    }));
+
+    return [...confirmedSpans, ...unclearSpans];
+  }, [confirmedItems, unclearItems]);
+
+  async function handleAnalyze(textOverride?: string) {
+    const payloadText = textOverride ?? rawInput;
+    setIsAnalyzing(true);
+    setErrorMessage(null);
+
+    try {
+      const response = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: payloadText }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        setErrorMessage(
+          typeof data?.error === "string"
+            ? data.error
+            : "Unable to analyze this request. Please check your input and try again.",
+        );
+        return;
+      }
+
+      const result = data as VerifiedAnalysisResult;
+      setLastAnalysisResult(result);
+      setActiveSavedBriefId(null);
+      setAnalysisMeta(result.meta);
+      setDisplayText(result.display_text);
+      setSmellMatches(result.smell_matches);
+      setConfirmedItems(result.confirmed_items);
+      setUnclearItems(result.unclear_items);
+      setMissingDecisions(extractMissingDecisionsWithIds(result));
+      setEditableBrief(result.editable_brief);
+      setManuallyEditedDomains(new Set());
+      setChecklist(result.deliverables_checklist);
+      setQuestions(result.prioritized_questions);
+      setActiveHighlightId(
+        result.confirmed_items[0]?.id ?? result.unclear_items[0]?.id ?? null,
+      );
+      setIsEditingInput(false);
+      setActiveTab("audit");
+    } catch {
+      setErrorMessage(
+        "Network error while contacting /api/analyze. Please verify the server is running and try again.",
+      );
+    } finally {
+      setIsAnalyzing(false);
+    }
+  }
+
+  function handleResetWorkspace() {
+    setRawInput("");
+    setIsEditingInput(true);
+    setErrorMessage(null);
+    setLastAnalysisResult(null);
+    setActiveSavedBriefId(null);
+    setAnalysisMeta(null);
+    setDisplayText(null);
+    setSmellMatches([]);
+    setConfirmedItems([]);
+    setUnclearItems([]);
+    setMissingDecisions([]);
+    setEditableBrief(null);
+    setManuallyEditedDomains(new Set());
+    setChecklist([]);
+    setQuestions([]);
+    setActiveHighlightId(null);
+  }
+
+  function handleSelectHighlight(highlightId: string) {
+    setActiveHighlightId(highlightId);
+    setIsEditingInput(false);
+  }
+
+  function handleSelectEvidenceByStart(start: number, end: number) {
+    const matched =
+      confirmedItems.find((i) => i.start === start && i.end === end) ??
+      unclearItems.find((i) => i.start === start && i.end === end);
+    if (matched) {
+      setActiveHighlightId(matched.id);
+      setIsEditingInput(false);
+    }
+  }
+
+  function handleReclassify(
+    itemId: string,
+    fromStatus: AuditStatus,
+    toStatus: AuditStatus,
+  ) {
+    if (fromStatus === toStatus || !editableBrief) return;
+
+    let nextConfirmed = [...confirmedItems];
+    let nextUnclear = [...unclearItems];
+    let nextMissing = [...missingDecisions];
+    let nextHighlightId = activeHighlightId;
+
+    if (fromStatus === "Confirmed") {
+      const target = nextConfirmed.find((i) => i.id === itemId);
+      if (!target) return;
+      nextConfirmed = nextConfirmed.filter((i) => i.id !== itemId);
+
+      if (toStatus === "Unclear") {
+        nextUnclear.push({
+          id: target.id,
+          source_quote: target.source_quote,
+          domain: target.domain,
+          summary: target.summary,
+          ambiguity_reason: "Marked unclear during brief review.",
+          start: target.start,
+          end: target.end,
+          verification_method: target.verification_method,
+          similarity: target.similarity,
+          needs_human_check: target.needs_human_check,
+        });
+      } else {
+        nextMissing.unshift({
+          id: `missing-reclass-${Date.now()}`,
+          domain: target.domain,
+          topic: target.summary,
+          impact: "Moved to Missing by reviewer; domain reset unless other quotes confirm it.",
+          verifiedSpan: {
+            source_quote: target.source_quote,
+            domain: target.domain,
+            summary: target.summary,
+            deliverable_candidate: target.deliverable_candidate,
+            start: target.start,
+            end: target.end,
+            verification_method: target.verification_method,
+            similarity: target.similarity,
+            needs_human_check: target.needs_human_check,
+          },
+        });
+        if (nextHighlightId === itemId) nextHighlightId = null;
+      }
+    } else if (fromStatus === "Unclear") {
+      const target = nextUnclear.find((i) => i.id === itemId);
+      if (!target) return;
+      nextUnclear = nextUnclear.filter((i) => i.id !== itemId);
+
+      if (toStatus === "Confirmed") {
+        nextConfirmed.push({
+          id: target.id,
+          source_quote: target.source_quote,
+          domain: target.domain,
+          summary: target.summary,
+          deliverable_candidate:
+            target.domain === "deliverables" ? target.source_quote : null,
+          start: target.start,
+          end: target.end,
+          verification_method: target.verification_method,
+          similarity: target.similarity,
+          needs_human_check: target.needs_human_check,
+        });
+      } else {
+        nextMissing.unshift({
+          id: `missing-reclass-${Date.now()}`,
+          domain: target.domain,
+          topic: target.summary,
+          impact: target.ambiguity_reason,
+          verifiedSpan: {
+            source_quote: target.source_quote,
+            domain: target.domain,
+            summary: target.summary,
+            ambiguity_reason: target.ambiguity_reason,
+            start: target.start,
+            end: target.end,
+            verification_method: target.verification_method,
+            similarity: target.similarity,
+            needs_human_check: target.needs_human_check,
+          },
+        });
+        if (nextHighlightId === itemId) nextHighlightId = null;
+      }
+    } else if (fromStatus === "Missing") {
+      const target = nextMissing.find((i) => i.id === itemId);
+      if (!target?.verifiedSpan) return;
+      const span = target.verifiedSpan;
+      nextMissing = nextMissing.filter((i) => i.id !== itemId);
+      const restoredId = `restored-${Date.now()}`;
+
+      if (toStatus === "Confirmed") {
+        nextConfirmed.push({
+          id: restoredId,
+          source_quote: span.source_quote,
+          domain: span.domain,
+          summary: span.summary,
+          deliverable_candidate:
+            span.deliverable_candidate ??
+            (span.domain === "deliverables" ? span.source_quote : null),
+          start: span.start,
+          end: span.end,
+          verification_method: span.verification_method,
+          similarity: span.similarity,
+          needs_human_check: span.needs_human_check,
+        });
+      } else {
+        nextUnclear.push({
+          id: restoredId,
+          source_quote: span.source_quote,
+          domain: span.domain,
+          summary: span.summary,
+          ambiguity_reason:
+            span.ambiguity_reason ?? "Restored as unclear for client check.",
+          start: span.start,
+          end: span.end,
+          verification_method: span.verification_method,
+          similarity: span.similarity,
+          needs_human_check: span.needs_human_check,
+        });
+      }
+      nextHighlightId = restoredId;
+    }
+
+    const synced = syncBriefAfterAuditChange({
+      previousBrief: editableBrief,
+      manuallyEditedDomains,
+      confirmedItems: nextConfirmed,
+      unclearItems: nextUnclear,
+    });
+
+    const manualChecklistRows = checklist.filter((item) => item.manual);
+
+    setConfirmedItems(nextConfirmed);
+    setUnclearItems(nextUnclear);
+    setMissingDecisions(nextMissing);
+    setEditableBrief(synced.editable_brief);
+    setChecklist([...synced.deliverables_checklist, ...manualChecklistRows]);
+    setActiveHighlightId(nextHighlightId);
+  }
+
+  function handleChangeDomainValue(domain: BriefDomainKey, value: string) {
+    if (!editableBrief) return;
+    setManuallyEditedDomains((prev) => {
+      const next = new Set(prev);
+      next.add(domain);
+      return next;
+    });
+    setEditableBrief({
+      ...editableBrief,
+      [domain]: {
+        ...editableBrief[domain],
+        value,
+      },
+    });
+  }
+
+  function handleResetDomainToFallback(domain: BriefDomainKey) {
+    if (!editableBrief) return;
+    setManuallyEditedDomains((prev) => {
+      const next = new Set(prev);
+      next.delete(domain);
+      return next;
+    });
+    setEditableBrief({
+      ...editableBrief,
+      [domain]: {
+        ...editableBrief[domain],
+        value: UNRESOLVED_FALLBACK,
+      },
+    });
+  }
+
+  function handleToggleDeliverable(id: string) {
+    setChecklist((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, done: !item.done } : item,
+      ),
+    );
+  }
+
+  function handleEditDeliverableTitle(id: string, title: string) {
+    setChecklist((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, title } : item)),
+    );
+  }
+
+  function handleAddDeliverable(title: string) {
+    setChecklist((prev) => [
+      ...prev,
+      {
+        id: `manual-deliv-${Date.now()}`,
+        title,
+        done: false,
+        source_quote: "Added during review",
+        start: 0,
+        end: 1,
+        needs_human_check: false,
+        manual: true,
+      },
+    ]);
+  }
+
+  function handleDeleteDeliverable(id: string) {
+    setChecklist((prev) => prev.filter((item) => item.id !== id));
+  }
+
+  function handleUpdateQuestion(
+    id: string,
+    patch: Partial<Pick<PrioritizedQuestion, "question" | "priority" | "domain">>,
+  ) {
+    setQuestions((prev) =>
+      prev.map((q) => (q.id === id ? { ...q, ...patch } : q)),
+    );
+  }
+
+  function handleAddQuestion(input: {
+    question: string;
+    priority: QuestionPriority;
+    domain: BriefDomainKey;
+  }) {
+    setQuestions((prev) => [
+      ...prev,
+      {
+        id: `custom-q-${Date.now()}`,
+        priority: input.priority,
+        domain: input.domain,
+        question: input.question,
+        rationale: "Added by reviewer prior to client follow-up.",
+      },
+    ]);
+  }
+
+  function handleDeleteQuestion(id: string) {
+    setQuestions((prev) => prev.filter((q) => q.id !== id));
+  }
+
+  function handleLoadSavedBrief(record: SavedBriefRecord) {
+    const analysis = record.analysis_json;
+    setRawInput(record.raw_text);
+    setLastAnalysisResult(analysis);
+    setActiveSavedBriefId(record.id);
+    setAnalysisMeta(analysis.meta);
+    setDisplayText(analysis.display_text);
+    setSmellMatches(analysis.smell_matches);
+    setConfirmedItems(analysis.confirmed_items);
+    setUnclearItems(analysis.unclear_items);
+    setMissingDecisions(extractMissingDecisionsWithIds(analysis));
+    setEditableBrief(record.editable_brief_json);
+    setManuallyEditedDomains(new Set());
+    setChecklist(record.deliverables_json);
+    setQuestions(record.questions_json);
+    setActiveHighlightId(
+      analysis.confirmed_items[0]?.id ?? analysis.unclear_items[0]?.id ?? null,
+    );
+    setIsEditingInput(false);
+    setActiveTab("brief");
+    setErrorMessage(null);
+  }
+
+  function buildSavePayload() {
+    if (!lastAnalysisResult || !editableBrief || !displayText) return null;
+    return {
+      raw_text: displayText,
+      analysis_json: lastAnalysisResult,
+      editable_brief_json: editableBrief,
+      deliverables_json: checklist,
+      questions_json: questions,
+    };
+  }
+
+  const hasResults = editableBrief !== null;
+
+  return (
+    <div className="flex min-h-screen flex-col bg-[#F8F9FA] text-[#111827]">
+      {/* Top Editorial Header */}
+      <header className="border-b border-[#D0D7DE] bg-white">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-3">
+            <div className="flex h-8 w-8 items-center justify-center rounded bg-[#1D4ED8] text-white">
+              <FileCheck2 className="h-4 w-4" aria-hidden="true" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-base font-bold tracking-tight text-[#111827]">
+                  BriefReady
+                </h1>
+                <span className="rounded border border-[#D0D7DE] bg-[#F1F3F5] px-1.5 py-0.5 font-mono text-[11px] font-medium text-[#4B5563]">
+                  Project Brief Review
+                </span>
+              </div>
+              <p className="text-xs text-[#4B5563]">
+                Evidence-grounded brief auditor · Zero silent assumptions
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {analysisMeta && (
+              <>
+                <span className="inline-flex items-center gap-1.5 rounded border border-[#D0D7DE] bg-[#F8F9FA] px-2.5 py-1 font-mono text-[11px] text-[#111827]">
+                  <ShieldCheck
+                    className="h-3.5 w-3.5 text-[#14532D]"
+                    aria-hidden="true"
+                  />
+                  {formatProviderLabel(analysisMeta)} · {analysisMeta.latency_ms}ms
+                </span>
+                {analysisMeta.downgraded_count > 0 && (
+                  <span className="rounded border border-[#FCA5A5] bg-[#FEE2E2] px-2.5 py-1 font-mono text-[11px] font-medium text-[#7F1D1D]">
+                    {analysisMeta.downgraded_count} unverified claim
+                    {analysisMeta.downgraded_count === 1 ? "" : "s"} downgraded
+                  </span>
+                )}
+              </>
+            )}
+            <AuthHistoryBar
+              hasAnalysis={hasResults}
+              activeSavedBriefId={activeSavedBriefId}
+              buildSavePayload={buildSavePayload}
+              onSavedBriefIdChange={setActiveSavedBriefId}
+              onLoadSavedBrief={handleLoadSavedBrief}
+            />
+          </div>
+        </div>
+      </header>
+
+      {/* Main Split-Pane Workspace */}
+      <main className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 gap-5 px-4 py-5 sm:px-6 lg:grid-cols-12">
+        {/* Left Pane: Persistent Original Request */}
+        <div className="lg:col-span-5 lg:self-start lg:sticky lg:top-5">
+          <SourcePane
+            rawInput={rawInput}
+            onChangeInput={setRawInput}
+            onAnalyze={handleAnalyze}
+            onResetWorkspace={handleResetWorkspace}
+            isAnalyzing={isAnalyzing}
+            errorMessage={errorMessage}
+            displayText={displayText}
+            highlights={highlights}
+            activeHighlightId={activeHighlightId}
+            onSelectHighlight={(id) => {
+              handleSelectHighlight(id);
+              setActiveTab("audit");
+            }}
+            isEditingInput={isEditingInput}
+            onToggleEditInput={setIsEditingInput}
+            smellCount={smellMatches.length}
+            strippedTagCount={analysisMeta?.stripped_unicode_tags ?? 0}
+          />
+        </div>
+
+        {/* Right Pane: Audit | Confirmed-Only Brief | P1/P2 Questions */}
+        <div className="flex flex-col gap-4 lg:col-span-7">
+          {!hasResults ? (
+            <section
+              aria-label="Verify-Before-Write pipeline overview"
+              className="rounded-md border border-[#D0D7DE] bg-white p-6"
+            >
+              <h2 className="text-base font-semibold text-[#111827]">
+                Verify-Before-Write Brief Audit
+              </h2>
+              <p className="mt-1 text-sm text-[#4B5563]">
+                Paste an unstructured client email, DM, or Slack thread on the
+                left—or choose a quick sample—to separate hard evidence from
+                ambiguity.
+              </p>
+
+              <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="rounded border border-[#D0D7DE] bg-[#F8F9FA] p-3.5">
+                  <StatusBadge status="Confirmed" compact />
+                  <p className="mt-2 text-xs leading-relaxed text-[#4B5563]">
+                    Mechanically verified verbatim substring match in the source
+                    request. Allowed into the editable brief.
+                  </p>
+                </div>
+                <div className="rounded border border-[#D0D7DE] bg-[#F8F9FA] p-3.5">
+                  <StatusBadge status="Unclear" compact />
+                  <p className="mt-2 text-xs leading-relaxed text-[#4B5563]">
+                    Subjective terms (&ldquo;modern&rdquo;, &ldquo;quickly&rdquo;,
+                    &ldquo;if possible&rdquo;) flagged by our ISO 29148 smell
+                    scanner.
+                  </p>
+                </div>
+                <div className="rounded border border-[#D0D7DE] bg-[#F8F9FA] p-3.5">
+                  <StatusBadge status="Missing" compact />
+                  <p className="mt-2 text-xs leading-relaxed text-[#4B5563]">
+                    Unstated domains or downgraded unverified quotes. Locked to{" "}
+                    <span className="font-mono text-[#111827]">
+                      {UNRESOLVED_FALLBACK}
+                    </span>
+                    .
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-5 rounded border border-[#D0D7DE] bg-[#F1F3F5] p-3.5 text-xs text-[#4B5563]">
+                <strong className="font-semibold text-[#111827]">
+                  Pipeline execution order:
+                </strong>{" "}
+                <span className="font-mono">
+                  hygiene.ts → smell-scanner.ts → llm-client.ts → span-verifier.ts
+                </span>
+              </div>
+            </section>
+          ) : (
+            <>
+              {/* Workspace Tab Bar */}
+              <nav
+                aria-label="Workspace output views"
+                className="flex flex-wrap items-center gap-1 rounded-md border border-[#D0D7DE] bg-white p-1.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("audit")}
+                  className={`inline-flex items-center gap-2 rounded px-3 py-2 text-xs font-semibold transition-colors ${
+                    activeTab === "audit"
+                      ? "bg-[#1D4ED8] text-white"
+                      : "text-[#4B5563] hover:bg-[#F1F3F5] hover:text-[#111827]"
+                  }`}
+                >
+                  <ClipboardList className="h-4 w-4" aria-hidden="true" />
+                  <span>Three-State Audit</span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${
+                      activeTab === "audit"
+                        ? "bg-white/20 text-white"
+                        : "bg-[#F1F3F5] text-[#111827]"
+                    }`}
+                  >
+                    {confirmedItems.length +
+                      unclearItems.length +
+                      missingDecisions.length}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("brief")}
+                  className={`inline-flex items-center gap-2 rounded px-3 py-2 text-xs font-semibold transition-colors ${
+                    activeTab === "brief"
+                      ? "bg-[#1D4ED8] text-white"
+                      : "text-[#4B5563] hover:bg-[#F1F3F5] hover:text-[#111827]"
+                  }`}
+                >
+                  <CheckSquare className="h-4 w-4" aria-hidden="true" />
+                  <span>Confirmed-Only Brief</span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${
+                      activeTab === "brief"
+                        ? "bg-white/20 text-white"
+                        : "bg-[#F1F3F5] text-[#111827]"
+                    }`}
+                  >
+                    {confirmedItems.length > 0 ? (
+                      <span className="inline-flex items-center gap-1">
+                        <ListChecks className="h-3 w-3" aria-hidden="true" />
+                        {checklist.length}
+                      </span>
+                    ) : (
+                      "8 domains"
+                    )}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("questions")}
+                  className={`inline-flex items-center gap-2 rounded px-3 py-2 text-xs font-semibold transition-colors ${
+                    activeTab === "questions"
+                      ? "bg-[#1D4ED8] text-white"
+                      : "text-[#4B5563] hover:bg-[#F1F3F5] hover:text-[#111827]"
+                  }`}
+                >
+                  <MessageSquareQuote className="h-4 w-4" aria-hidden="true" />
+                  <span>Client Questions</span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${
+                      activeTab === "questions"
+                        ? "bg-white/20 text-white"
+                        : "bg-[#F1F3F5] text-[#111827]"
+                    }`}
+                  >
+                    {questions.length}
+                  </span>
+                </button>
+              </nav>
+
+              {analysisMeta && analysisMeta.warnings.length > 0 && (
+                <div className="rounded-md border border-[#FCD34D] bg-[#FEF3C7]/60 px-3.5 py-2 text-xs text-[#78350F]">
+                  {analysisMeta.warnings.map((warning, idx) => (
+                    <p key={idx}>{warning}</p>
+                  ))}
+                </div>
+              )}
+
+              {activeTab === "audit" && (
+                <AuditPanel
+                  confirmedItems={confirmedItems}
+                  unclearItems={unclearItems}
+                  missingDecisions={missingDecisions}
+                  smellMatches={smellMatches}
+                  activeHighlightId={activeHighlightId}
+                  onSelectHighlight={handleSelectHighlight}
+                  onReclassify={handleReclassify}
+                />
+              )}
+
+              {activeTab === "brief" && editableBrief && (
+                <BriefEditor
+                  editableBrief={editableBrief}
+                  checklist={checklist}
+                  onChangeDomainValue={handleChangeDomainValue}
+                  onResetDomainToFallback={handleResetDomainToFallback}
+                  onToggleDeliverable={handleToggleDeliverable}
+                  onEditDeliverableTitle={handleEditDeliverableTitle}
+                  onAddDeliverable={handleAddDeliverable}
+                  onDeleteDeliverable={handleDeleteDeliverable}
+                  onSelectEvidenceByStart={handleSelectEvidenceByStart}
+                />
+              )}
+
+              {activeTab === "questions" && (
+                <QuestionsPanel
+                  questions={questions}
+                  onUpdateQuestion={handleUpdateQuestion}
+                  onAddQuestion={handleAddQuestion}
+                  onDeleteQuestion={handleDeleteQuestion}
+                />
+              )}
+            </>
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}
