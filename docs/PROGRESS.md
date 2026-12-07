@@ -10,12 +10,12 @@
 
 ## Round 2: The Build (Active MVP)
 ### Phase A: Core Verification Backend
-- [ ] `src/lib/pipeline/hygiene.ts` — Input cap, Unicode tag strip, XML delimiters
-- [ ] `src/lib/pipeline/smell-scanner.ts` — ISO 29148 vague-term regex lexicon
-- [ ] `src/lib/pipeline/schema.ts` — Zod contracts for 8 domains + brief output
-- [ ] `src/lib/pipeline/llm-client.ts` — Free Gemini 2.5 Flash + Groq fallback
-- [ ] `src/lib/pipeline/span-verifier.ts` — Mechanical exact-first / fuzzy-fallback verifier
-- [ ] `src/app/api/analyze/route.ts` — End-to-end API route + rate limiter
+- [x] `src/lib/pipeline/hygiene.ts` — Input cap, Unicode tag strip, XML delimiters
+- [x] `src/lib/pipeline/smell-scanner.ts` — ISO 29148 vague-term regex lexicon
+- [x] `src/lib/pipeline/schema.ts` — Zod contracts for 8 domains + brief output
+- [x] `src/lib/pipeline/llm-client.ts` — Free Gemini 2.5 Flash + Groq fallback + offline deterministic fallback
+- [x] `src/lib/pipeline/span-verifier.ts` — Mechanical exact-first / fuzzy-fallback verifier + deterministic brief assembler
+- [x] `src/app/api/analyze/route.ts` — End-to-end API route + `src/lib/pipeline/rate-limit.ts` sliding-window limiter
 
 ### Phase B: Flat Split-Pane Workspace UI
 - [ ] `SourcePane` — Persistent original text + click-to-highlight spans
@@ -26,7 +26,7 @@
 
 ### Phase C: Optional Auth & Validation
 - [ ] Supabase Auth (Guest mode default + Sign-in to save history with RLS)
-- [ ] Unit tests for `span-verifier.ts` and `smell-scanner.ts`
+- [x] Unit tests for `span-verifier.ts`, `smell-scanner.ts`, `hygiene.ts`, `llm-client.ts`, and `rate-limit.ts` (`tests/verifier.test.ts` — 7/7 passing via `npm test`)
 - [ ] Deploy to Vercel Hobby (Free) & run 5–8 user feedback sessions
 
 ## Round 3: The Finish (Upcoming)
