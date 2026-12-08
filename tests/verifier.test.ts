@@ -2820,18 +2820,33 @@ test("37. §2/§4 Simple-first UI helpers, pre-checked Ask first / unchecked Ask
     "src/components/workspace/BriefReadyWorkspace.tsx",
   ];
   const forbiddenUiCopy =
-    /P1 Blocker|P2 Scope|Three-State Audit|Confirmed-Only Brief|Client Questions|ISO 29148|ISO\/IEC\/IEEE|Supabase RLS|Zero DB Writes/;
+    /P1 Blocker|P2 Scope|Three-State Audit|Confirmed-Only Brief|Client Questions|ISO 29148|ISO\/IEC\/IEEE|Supabase RLS|Row-Level Security|Zero DB Writes|circuits open/;
   for (const rel of uiFiles) {
     const src = fs.readFileSync(path.resolve(rel), "utf8");
     const hit = forbiddenUiCopy.exec(src);
     assert.equal(hit, null, `Unexpected jargon "${hit?.[0]}" in ${rel}`);
   }
 
+  const summarySrc = fs.readFileSync(
+    path.resolve("src/components/workspace/SummaryCard.tsx"),
+    "utf8",
+  );
+  assert.ok(summarySrc.includes("Verdict:"));
+  assert.ok(summarySrc.includes("Copy questions for client"));
+  assert.ok(summarySrc.includes("Copy brief"));
+
+  const workspaceSrc = fs.readFileSync(
+    path.resolve("src/components/workspace/BriefReadyWorkspace.tsx"),
+    "utf8",
+  );
+  assert.ok(workspaceSrc.includes("summaryData?.askFirstCount ?? 0"));
+
   const auditSrc = fs
     .readFileSync(path.resolve("src/components/workspace/AuditPanel.tsx"), "utf8")
     .replace(/\s+/g, " ");
   assert.ok(auditSrc.includes("Green = client was clear. Yellow = could mean different things. Red = not mentioned. Start with the questions."));
   assert.ok(auditSrc.includes("Change status"));
+  assert.ok(auditSrc.includes("Simple"));
   assert.ok(auditSrc.includes("Detailed"));
 
   const briefSrc = fs.readFileSync(

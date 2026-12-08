@@ -82,6 +82,7 @@ export function SummaryCard({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1.5">
           <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-ink-2">Verdict:</span>
             <span
               className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-semibold ${verdictStyle.bg} ${verdictStyle.border} ${verdictStyle.text}`}
             >
@@ -91,7 +92,7 @@ export function SummaryCard({
 
             <span className="text-xs text-ink-2">
               {data.askFirstCount > 0
-                ? `${data.askFirstCount} thing${data.askFirstCount === 1 ? "" : "s"} to ask first`
+                ? `${data.askFirstCount} ${data.askFirstCount === 1 ? "thing" : "things"} to ask first`
                 : "No blocking questions left"}
             </span>
           </div>

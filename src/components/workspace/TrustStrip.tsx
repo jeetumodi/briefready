@@ -54,11 +54,10 @@ export function TrustStrip({ stats }: TrustStripProps) {
             className="flex items-start justify-between gap-3 rounded border border-info-border bg-info-bg px-3 py-2 text-xs leading-relaxed text-info-text"
           >
             <p>
-              Every Confirmed or Unclear quote is mechanically matched against
-              your pasted text ({stats.exact} exact, {stats.normalized}{" "}
-              normalized, {stats.fuzzy} fuzzy). Any suggestion not found
-              verbatim—or whose numbers, dates, or currencies differ—is
-              discarded and marked{" "}
+              Every Confirmed or Unclear quote matches words in the
+              client&apos;s message ({stats.exact} exact, {stats.normalized}{" "}
+              formatted, {stats.fuzzy} near match). Any AI suggestion not found
+              there — or with different numbers or dates — is removed and marked{" "}
               <span className="font-semibold">To be confirmed</span>.
             </p>
             <button

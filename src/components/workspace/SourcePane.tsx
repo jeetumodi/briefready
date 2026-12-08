@@ -127,7 +127,7 @@ export function SourcePane({
             aria-hidden="true"
           />
           <h2 className="text-base font-semibold text-ink">
-            Original Client Request
+            Original client message
           </h2>
         </div>
 
@@ -140,7 +140,7 @@ export function SourcePane({
                 className="inline-flex min-h-[28px] items-center gap-1.5 rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:border-line-strong hover:bg-subtle"
               >
                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                Edit Text
+                Edit text
               </button>
             ) : (
               <button
@@ -149,7 +149,7 @@ export function SourcePane({
                 className="inline-flex min-h-[28px] items-center gap-1.5 rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:border-line-strong hover:bg-subtle"
               >
                 <SearchCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                View Highlights
+                View highlights
               </button>
             )}
           </div>
@@ -295,8 +295,7 @@ export function SourcePane({
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <p className="text-xs text-ink-2">
-                Select any highlighted phrase (click or Tab + Enter) to inspect
-                its audit item.
+                Select any highlighted quote to see its review note.
               </p>
               <button
                 type="button"
@@ -304,7 +303,7 @@ export function SourcePane({
                 className="inline-flex min-h-[28px] items-center gap-1.5 rounded border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink hover:border-line-strong hover:bg-subtle"
               >
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                New Request
+                New message
               </button>
             </div>
           </>
@@ -314,7 +313,7 @@ export function SourcePane({
               htmlFor="client-request-input"
               className="text-xs font-medium text-ink"
             >
-              Paste client message, email, or DM
+              Paste a client email, message, or chat note
             </label>
             <textarea
               id="client-request-input"
@@ -328,7 +327,7 @@ export function SourcePane({
                   }
                 }
               }}
-              placeholder='Paste an unstructured client email, Slack thread, or DM (e.g., "Build a modern website quickly")...'
+              placeholder='Paste an email, chat thread, or note (e.g., "Build a modern website quickly")...'
               rows={11}
               className="w-full resize-y rounded border border-line-strong bg-surface p-3 text-sm leading-[22px] text-ink placeholder:text-ink-2 focus:border-primary focus:outline-none"
             />
@@ -340,7 +339,7 @@ export function SourcePane({
                 }`}
               >
                 {charCount.toLocaleString("en-US")} /{" "}
-                {DEFAULT_MAX_INPUT_CHARS.toLocaleString("en-US")} chars
+                {DEFAULT_MAX_INPUT_CHARS.toLocaleString("en-US")} characters
               </span>
 
               <div className="flex items-center gap-2">
@@ -364,7 +363,7 @@ export function SourcePane({
                   className="inline-flex min-h-[36px] items-center gap-2 rounded bg-primary px-4 py-2 text-sm font-medium text-on-primary hover:bg-primary-hover disabled:cursor-not-allowed disabled:bg-subtle disabled:text-ink-2"
                 >
                   <SearchCheck className="h-4 w-4" aria-hidden="true" />
-                  <span>{isAnalyzing ? "Analyzing…" : "Analyze Request"}</span>
+                  <span>{isAnalyzing ? "Analyzing…" : "Analyze"}</span>
                 </button>
               </div>
             </div>

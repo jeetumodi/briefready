@@ -14,9 +14,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "BriefReady — Evidence-Grounded Project Brief Review",
+  title: "BriefReady — Project Brief Review",
   description:
-    "Turn one unstructured client message into a verified three-state audit, confirmed-only brief, and prioritized client questions without silent assumptions.",
+    "Turn one client message into a clear project brief and ask-first client questions without silent assumptions.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

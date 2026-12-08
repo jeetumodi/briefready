@@ -501,7 +501,7 @@ export function AuditPanel({
                   : "text-ink-2 hover:text-ink"
               }`}
             >
-              Areas
+              Simple
             </button>
             <button
               type="button"

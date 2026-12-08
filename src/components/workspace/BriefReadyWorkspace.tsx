@@ -57,25 +57,25 @@ function formatProviderLabel(meta: VerifiedAnalysisResult["meta"]): string {
     case "gemini":
       return `Gemini (${meta.model})`;
     case "groq":
-      return `Groq Failover (${meta.model})`;
+      return `Backup model (${meta.model})`;
     case "offline-fallback":
-      return "Offline Deterministic Fallback";
+      return "Offline mode";
   }
 }
 
 function formatHealthModeLabel(health: HealthStatus): string {
   switch (health.mode) {
     case "gemini":
-      return "Mode: Gemini AI";
+      return "Ready: Gemini";
     case "groq":
       return health.providers.gemini.circuit === "open"
-        ? `Mode: Groq Failover (Gemini paused ${health.providers.gemini.cooldown_remaining_seconds}s)`
-        : "Mode: Groq Failover";
+        ? `Backup mode (Gemini paused ${health.providers.gemini.cooldown_remaining_seconds}s)`
+        : "Backup mode";
     case "offline-fallback":
       return health.providers.gemini.circuit === "open" ||
         health.providers.groq.circuit === "open"
-        ? "Mode: Offline Fallback (circuits open)"
-        : "Mode: Offline Deterministic";
+        ? "Offline mode (AI paused)"
+        : "Offline mode";
   }
 }
 
@@ -906,7 +906,7 @@ export function BriefReadyWorkspace() {
                     : "bg-subtle text-ink"
                 }`}
               >
-                {questions.length}
+                {summaryData?.askFirstCount ?? 0}
               </span>
             )}
           </button>
@@ -1063,7 +1063,7 @@ export function BriefReadyWorkspace() {
                         : "bg-subtle text-ink"
                     }`}
                   >
-                    {questions.length}
+                    {summaryData?.askFirstCount ?? 0}
                   </span>
                 </button>
               </nav>

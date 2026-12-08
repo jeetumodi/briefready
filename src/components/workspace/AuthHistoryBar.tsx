@@ -264,8 +264,8 @@ export function AuthHistoryBar({
                 : justSaved
                   ? "Saved"
                   : activeSavedBriefId
-                    ? "Update Saved"
-                    : "Save Brief"}
+                    ? "Update saved"
+                    : "Save brief"}
             </button>
           )}
 
@@ -307,7 +307,7 @@ export function AuthHistoryBar({
                 id="signin-dialog-title"
                 className="text-sm font-semibold text-ink"
               >
-                Optional Sign-In for Saved Brief History
+                Optional sign-in for saved history
               </h2>
               <button
                 type="button"
@@ -320,9 +320,8 @@ export function AuthHistoryBar({
             </div>
 
             <p className="mb-3 text-xs leading-relaxed text-ink-2">
-              BriefReady works fully in Guest Mode with zero login. Sign in via
-              one-time email link only if you want to save and revisit past
-              briefs under private Row-Level Security.
+              BriefReady works in Guest mode without an account. Sign in with a
+              one-time email link only to save private briefs.
             </p>
 
             <form onSubmit={handleSendMagicLink} className="flex flex-col gap-3">
@@ -331,7 +330,7 @@ export function AuthHistoryBar({
                   htmlFor="supabase-signin-email"
                   className="mb-1 block text-xs font-medium text-ink"
                 >
-                  Work Email
+                  Work email
                 </label>
                 <input
                   id="supabase-signin-email"
@@ -362,14 +361,14 @@ export function AuthHistoryBar({
                   onClick={() => setShowSignInModal(false)}
                   className="rounded border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:border-line-strong hover:bg-subtle"
                 >
-                  Continue as Guest
+                  Continue as guest
                 </button>
                 <button
                   type="submit"
                   disabled={isSendingLink}
                   className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-primary px-3 py-1.5 text-xs font-medium text-on-primary hover:bg-primary-hover disabled:bg-subtle disabled:text-ink-2"
                 >
-                  {isSendingLink ? "Sending…" : "Send Magic Link"}
+                  {isSendingLink ? "Sending…" : "Send sign-in link"}
                 </button>
               </div>
             </form>
