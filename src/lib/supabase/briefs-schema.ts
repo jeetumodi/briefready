@@ -16,7 +16,7 @@ export const SaveBriefPayloadSchema = z.object({
   analysis_json: VerifiedAnalysisResultSchema,
   editable_brief_json: EditableBriefSchema,
   deliverables_json: z.array(SavedDeliverableItemSchema).max(100),
-  questions_json: z.array(PrioritizedQuestionSchema).min(1).max(25),
+  questions_json: z.array(PrioritizedQuestionSchema).max(25),
 });
 export type SaveBriefPayload = z.infer<typeof SaveBriefPayloadSchema>;
 
@@ -25,7 +25,7 @@ export const UpdateBriefPayloadSchema = z
     title: z.string().trim().min(1).max(200).optional(),
     editable_brief_json: EditableBriefSchema.optional(),
     deliverables_json: z.array(SavedDeliverableItemSchema).max(100).optional(),
-    questions_json: z.array(PrioritizedQuestionSchema).min(1).max(25).optional(),
+    questions_json: z.array(PrioritizedQuestionSchema).max(25).optional(),
   })
   .refine(
     (data) => Object.values(data).some((value) => value !== undefined),

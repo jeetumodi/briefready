@@ -220,6 +220,8 @@ export const EditableBriefDomainEntrySchema = z.object({
   label: z.string().min(1),
   status: AuditStatusSchema,
   value: z.string().min(1),
+  original_value: z.string().optional(),
+  user_added: z.boolean().optional(),
   evidence_quotes: z.array(EvidenceQuoteRefSchema),
 });
 export type EditableBriefDomainEntry = z.infer<
@@ -242,6 +244,7 @@ export const DeliverableChecklistItemSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
   done: z.boolean(),
+  status: z.enum(["confirmed", "unclear"]).optional(),
   source_quote: z.string().min(1),
   source_id: SourceIdSchema.optional(),
   start: z.number().int().nonnegative(),
@@ -336,7 +339,7 @@ export const VerifiedAnalysisResultSchema = z.object({
   confirmed_items: z.array(VerifiedConfirmedItemSchema),
   unclear_items: z.array(VerifiedUnclearItemSchema),
   missing_decisions: z.array(MissingDecisionSchema),
-  prioritized_questions: z.array(PrioritizedQuestionSchema).min(4).max(7),
+  prioritized_questions: z.array(PrioritizedQuestionSchema).max(12),
   smell_matches: z.array(SmellMatchSchema),
   editable_brief: EditableBriefSchema,
   deliverables_checklist: z.array(DeliverableChecklistItemSchema),

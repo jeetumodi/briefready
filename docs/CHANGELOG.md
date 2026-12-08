@@ -3,6 +3,12 @@
 All notable changes to BriefReady are documented here for Round 2 and Round 3 judging verification.
 
 ## [Unreleased]
+### Added — 2026-12-08 (T4: Template-Based Questions & Deterministic Brief Assembler)
+- Added `src/lib/pipeline/questions.ts` implementing `generateDeterministicQuestions` per `docs/02_LLM_PROMPTS.md` §3 and `docs/01_PIPELINE_LOGIC.md` §6 (decision/smell templates, client quote embedding for Unclear/conflict items, `>= 3` domain merging, `P1 <= 6` / `total <= 12` caps) plus `polishQuestionsTone` gated behind `ENABLE_QUESTION_POLISH=true` (off by default).
+- Updated `src/lib/pipeline/schema.ts` (`original_value`, `user_added`, checklist `status`, `prioritized_questions.max(12)`), `src/lib/supabase/briefs-schema.ts`, `src/lib/pipeline/span-verifier.ts` (`Unclear > Confirmed` domain status precedence, `(TBC)` checklist entries for unclear deliverables/features, deterministic question generation), and `src/app/api/analyze/route.ts`.
+- Updated `src/lib/workspace-helpers.ts`, `src/components/workspace/BriefEditor.tsx`, and `src/components/workspace/BriefReadyWorkspace.tsx` with `BRIEF_HEADER_DISCLAIMER`, `computeReadinessSummary` (`X of 8 domains confirmed. Y P1 questions open.`), §7 Markdown/Plain Text formatting (`"{quote}" [A:start–end]`, `To be confirmed (client said "...")`), per-field `Restore original`, and explicit `"User-added"` promotion confirmation.
+- Expanded `tests/verifier.test.ts` to 25/25 passing tests covering §3 templates, `>= 3` domain merging, `P1 <= 6` / `total <= 12` caps, optional polish safety, §7 brief formatting + readiness summary, and `User-added` edit persistence.
+
 ### Added — 2026-12-08 (T2: Verifier Hardening & Two-Source Grounding)
 - Updated `src/lib/pipeline/schema.ts` with `SourceIdSchema` (`A` / `B`), `ClaimSchema`, `DiscardedQuoteSchema`, `VerificationStatsSchema`, `duplicate_span`, and `claims` / `discarded` / `stats` fields on `VerifiedAnalysisResultSchema`.
 - Hardened `src/lib/pipeline/span-verifier.ts`:

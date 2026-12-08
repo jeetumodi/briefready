@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { HygieneError, sanitizeClientRequest } from "@/lib/pipeline/hygiene";
 import { extractBriefSignals } from "@/lib/pipeline/llm-client";
+import { polishQuestionsTone } from "@/lib/pipeline/questions";
 import {
   InMemoryRateLimiter,
   extractClientIp,
@@ -69,7 +70,7 @@ export async function POST(request: Request) {
       smells,
     });
 
-    const result = verifyAndAssemble({
+    const assembled = verifyAndAssemble({
       displayText: hygiene.displayText,
       extraction: llmOutcome.extraction,
       smells,
@@ -80,6 +81,14 @@ export async function POST(request: Request) {
       latencyMs: performance.now() - startedAt,
       warnings: llmOutcome.warnings,
     });
+
+    const polishedQuestions = await polishQuestionsTone(
+      assembled.prioritized_questions,
+    );
+    const result =
+      polishedQuestions === assembled.prioritized_questions
+        ? assembled
+        : { ...assembled, prioritized_questions: polishedQuestions };
 
     return NextResponse.json(result, {
       status: 200,

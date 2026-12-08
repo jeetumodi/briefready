@@ -1,6 +1,6 @@
 import { DECISION_CATALOG, type DecisionId } from "./catalog.ts";
 import { UNRESOLVED_FALLBACK } from "./hygiene.ts";
-import { buildFallbackQuestions } from "./llm-client.ts";
+import { generateDeterministicQuestions } from "./questions.ts";
 import {
   BRIEF_DOMAINS,
   VerifiedAnalysisResultSchema,
@@ -650,27 +650,44 @@ export function assembleBriefFromAudit(params: {
       (item) => item.domain === domainMeta.key,
     );
 
-    if (confirmedForDomain.length > 0) {
-      entries[domainMeta.key] = {
-        domain: domainMeta.key,
-        label: domainMeta.label,
-        status: "Confirmed",
-        value: confirmedForDomain.map((item) => item.source_quote).join("\n"),
-        evidence_quotes: confirmedForDomain.map((item) => ({
+    if (unclearForDomain.length > 0) {
+      const combinedQuotes = [
+        ...unclearForDomain.map((item) => ({
           quote: item.source_quote,
           ...(item.source_id ? { source_id: item.source_id } : {}),
           start: item.start,
           end: item.end,
           needs_human_check: item.needs_human_check,
         })),
-      };
-    } else if (unclearForDomain.length > 0) {
+        ...confirmedForDomain.map((item) => ({
+          quote: item.source_quote,
+          ...(item.source_id ? { source_id: item.source_id } : {}),
+          start: item.start,
+          end: item.end,
+          needs_human_check: item.needs_human_check,
+        })),
+      ];
       entries[domainMeta.key] = {
         domain: domainMeta.key,
         label: domainMeta.label,
         status: "Unclear",
         value: UNRESOLVED_FALLBACK,
-        evidence_quotes: unclearForDomain.map((item) => ({
+        original_value: UNRESOLVED_FALLBACK,
+        user_added: false,
+        evidence_quotes: combinedQuotes,
+      };
+    } else if (confirmedForDomain.length > 0) {
+      const confirmedValue = confirmedForDomain
+        .map((item) => item.source_quote)
+        .join("\n");
+      entries[domainMeta.key] = {
+        domain: domainMeta.key,
+        label: domainMeta.label,
+        status: "Confirmed",
+        value: confirmedValue,
+        original_value: confirmedValue,
+        user_added: false,
+        evidence_quotes: confirmedForDomain.map((item) => ({
           quote: item.source_quote,
           ...(item.source_id ? { source_id: item.source_id } : {}),
           start: item.start,
@@ -684,6 +701,8 @@ export function assembleBriefFromAudit(params: {
         label: domainMeta.label,
         status: "Missing",
         value: UNRESOLVED_FALLBACK,
+        original_value: UNRESOLVED_FALLBACK,
+        user_added: false,
         evidence_quotes: [],
       };
     }
@@ -693,7 +712,11 @@ export function assembleBriefFromAudit(params: {
   const seenTitles = new Set<string>();
 
   for (const item of params.confirmedItems) {
-    if (item.domain !== "deliverables" && !item.deliverable_candidate?.trim()) {
+    if (
+      item.domain !== "deliverables" &&
+      item.domain !== "features" &&
+      !item.deliverable_candidate?.trim()
+    ) {
       continue;
     }
 
@@ -706,6 +729,29 @@ export function assembleBriefFromAudit(params: {
       id: `deliv-${deliverables_checklist.length + 1}`,
       title,
       done: false,
+      status: "confirmed",
+      source_quote: item.source_quote,
+      ...(item.source_id ? { source_id: item.source_id } : {}),
+      start: item.start,
+      end: item.end,
+      needs_human_check: item.needs_human_check,
+    });
+  }
+
+  for (const item of params.unclearItems) {
+    if (item.domain !== "deliverables" && item.domain !== "features") {
+      continue;
+    }
+
+    const dedupKey = item.source_quote.toLowerCase();
+    if (seenTitles.has(dedupKey)) continue;
+    seenTitles.add(dedupKey);
+
+    deliverables_checklist.push({
+      id: `deliv-${deliverables_checklist.length + 1}`,
+      title: `(TBC) ${item.source_quote}`,
+      done: false,
+      status: "unclear",
       source_quote: item.source_quote,
       ...(item.source_id ? { source_id: item.source_id } : {}),
       start: item.start,
@@ -1178,10 +1224,10 @@ export function verifyAndAssemble(params: {
     fuzzy: fuzzyCount,
   };
 
-  const prioritized_questions = buildFallbackQuestions(
-    missing_decisions,
-    params.smells,
-  );
+  const prioritized_questions = generateDeterministicQuestions({
+    claims,
+    missingDecisions: missing_decisions,
+  });
 
   const { editable_brief, deliverables_checklist } = assembleBriefFromAudit({
     confirmedItems: confirmed_items,

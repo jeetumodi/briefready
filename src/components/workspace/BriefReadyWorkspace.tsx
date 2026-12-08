@@ -71,7 +71,13 @@ export function BriefReadyWorkspace() {
   const [editableBrief, setEditableBrief] = useState<EditableBrief | null>(
     null,
   );
+  const [originalBrief, setOriginalBrief] = useState<EditableBrief | null>(
+    null,
+  );
   const [manuallyEditedDomains, setManuallyEditedDomains] = useState<
+    Set<BriefDomainKey>
+  >(new Set());
+  const [userAddedDomains, setUserAddedDomains] = useState<
     Set<BriefDomainKey>
   >(new Set());
   const [checklist, setChecklist] = useState<UiDeliverableChecklistItem[]>([]);
@@ -141,7 +147,9 @@ export function BriefReadyWorkspace() {
       setUnclearItems(result.unclear_items);
       setMissingDecisions(extractMissingDecisionsWithIds(result));
       setEditableBrief(result.editable_brief);
+      setOriginalBrief(result.editable_brief);
       setManuallyEditedDomains(new Set());
+      setUserAddedDomains(new Set());
       setChecklist(result.deliverables_checklist);
       setQuestions(result.prioritized_questions);
       setActiveHighlightId(
@@ -171,7 +179,9 @@ export function BriefReadyWorkspace() {
     setUnclearItems([]);
     setMissingDecisions([]);
     setEditableBrief(null);
+    setOriginalBrief(null);
     setManuallyEditedDomains(new Set());
+    setUserAddedDomains(new Set());
     setChecklist([]);
     setQuestions([]);
     setActiveHighlightId(null);
@@ -203,6 +213,7 @@ export function BriefReadyWorkspace() {
     let nextUnclear = [...unclearItems];
     let nextMissing = [...missingDecisions];
     let nextHighlightId = activeHighlightId;
+    const nextUserAddedDomains = new Set(userAddedDomains);
 
     if (fromStatus === "Confirmed") {
       const target = nextConfirmed.find((i) => i.id === itemId);
@@ -248,6 +259,7 @@ export function BriefReadyWorkspace() {
       nextUnclear = nextUnclear.filter((i) => i.id !== itemId);
 
       if (toStatus === "Confirmed") {
+        nextUserAddedDomains.add(target.domain);
         nextConfirmed.push({
           id: target.id,
           source_quote: target.source_quote,
@@ -289,6 +301,7 @@ export function BriefReadyWorkspace() {
       const restoredId = `restored-${Date.now()}`;
 
       if (toStatus === "Confirmed") {
+        nextUserAddedDomains.add(span.domain);
         nextConfirmed.push({
           id: restoredId,
           source_quote: span.source_quote,
@@ -324,6 +337,7 @@ export function BriefReadyWorkspace() {
     const synced = syncBriefAfterAuditChange({
       previousBrief: editableBrief,
       manuallyEditedDomains,
+      userAddedDomains: nextUserAddedDomains,
       confirmedItems: nextConfirmed,
       unclearItems: nextUnclear,
     });
@@ -333,6 +347,7 @@ export function BriefReadyWorkspace() {
     setConfirmedItems(nextConfirmed);
     setUnclearItems(nextUnclear);
     setMissingDecisions(nextMissing);
+    setUserAddedDomains(nextUserAddedDomains);
     setEditableBrief(synced.editable_brief);
     setChecklist([...synced.deliverables_checklist, ...manualChecklistRows]);
     setActiveHighlightId(nextHighlightId);
@@ -354,18 +369,73 @@ export function BriefReadyWorkspace() {
     });
   }
 
-  function handleResetDomainToFallback(domain: BriefDomainKey) {
+  function handlePromoteDomainToUserAdded(domain: BriefDomainKey) {
     if (!editableBrief) return;
+    const current = editableBrief[domain];
+    const seedValue =
+      current.value !== UNRESOLVED_FALLBACK
+        ? current.value
+        : current.evidence_quotes.length > 0
+          ? current.evidence_quotes.map((q) => q.quote).join("\n")
+          : "Confirmed by reviewer";
+
     setManuallyEditedDomains((prev) => {
       const next = new Set(prev);
-      next.delete(domain);
+      next.add(domain);
+      return next;
+    });
+    setUserAddedDomains((prev) => {
+      const next = new Set(prev);
+      next.add(domain);
       return next;
     });
     setEditableBrief({
       ...editableBrief,
       [domain]: {
-        ...editableBrief[domain],
-        value: UNRESOLVED_FALLBACK,
+        ...current,
+        status: "Confirmed",
+        user_added: true,
+        original_value: current.original_value ?? current.value,
+        value: seedValue,
+      },
+    });
+  }
+
+  function handleRestoreOriginalDomain(domain: BriefDomainKey) {
+    if (!editableBrief) return;
+    const restoredEntry = originalBrief?.[domain];
+    setManuallyEditedDomains((prev) => {
+      const next = new Set(prev);
+      next.delete(domain);
+      return next;
+    });
+    setUserAddedDomains((prev) => {
+      const next = new Set(prev);
+      next.delete(domain);
+      return next;
+    });
+
+    if (restoredEntry) {
+      setEditableBrief({
+        ...editableBrief,
+        [domain]: restoredEntry,
+      });
+      return;
+    }
+
+    const current = editableBrief[domain];
+    setEditableBrief({
+      ...editableBrief,
+      [domain]: {
+        ...current,
+        status:
+          current.user_added && current.original_value === UNRESOLVED_FALLBACK
+            ? current.evidence_quotes.length > 0
+              ? "Unclear"
+              : "Missing"
+            : current.status,
+        user_added: false,
+        value: current.original_value ?? UNRESOLVED_FALLBACK,
       },
     });
   }
@@ -446,7 +516,9 @@ export function BriefReadyWorkspace() {
     setUnclearItems(analysis.unclear_items);
     setMissingDecisions(extractMissingDecisionsWithIds(analysis));
     setEditableBrief(record.editable_brief_json);
+    setOriginalBrief(analysis.editable_brief);
     setManuallyEditedDomains(new Set());
+    setUserAddedDomains(new Set());
     setChecklist(record.deliverables_json);
     setQuestions(record.questions_json);
     setActiveHighlightId(
@@ -708,8 +780,10 @@ export function BriefReadyWorkspace() {
                 <BriefEditor
                   editableBrief={editableBrief}
                   checklist={checklist}
+                  questions={questions}
                   onChangeDomainValue={handleChangeDomainValue}
-                  onResetDomainToFallback={handleResetDomainToFallback}
+                  onRestoreOriginalDomain={handleRestoreOriginalDomain}
+                  onPromoteDomainToUserAdded={handlePromoteDomainToUserAdded}
                   onToggleDeliverable={handleToggleDeliverable}
                   onEditDeliverableTitle={handleEditDeliverableTitle}
                   onAddDeliverable={handleAddDeliverable}

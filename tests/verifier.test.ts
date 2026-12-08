@@ -15,6 +15,10 @@ import {
   extractBriefSignals,
   normalizeLlmExtraction,
 } from "../src/lib/pipeline/llm-client.ts";
+import {
+  generateDeterministicQuestions,
+  polishQuestionsTone,
+} from "../src/lib/pipeline/questions.ts";
 import { InMemoryRateLimiter } from "../src/lib/pipeline/rate-limit.ts";
 import { SYNTHETIC_SAMPLES } from "../src/lib/pipeline/samples.ts";
 import {
@@ -23,6 +27,7 @@ import {
 } from "../src/lib/pipeline/schema.ts";
 import { scanRequirementsSmells } from "../src/lib/pipeline/smell-scanner.ts";
 import {
+  assembleBriefFromAudit,
   verifyAndAssemble,
   verifyQuoteSpan,
   verifyQuoteSpanWithReason,
@@ -34,9 +39,13 @@ import {
 } from "../src/lib/supabase/briefs-schema.ts";
 import { getSupabaseConfig } from "../src/lib/supabase/config.ts";
 import {
+  BRIEF_HEADER_DISCLAIMER,
   buildSourceHighlightSegments,
+  computeReadinessSummary,
   formatBriefAsMarkdown,
+  formatBriefAsPlainText,
   formatQuestionsForCopy,
+  syncBriefAfterAuditChange,
 } from "../src/lib/workspace-helpers.ts";
 
 test("1. Exact and normalized substring verification with accurate [start, end] offsets", () => {
@@ -349,7 +358,11 @@ test("5. LLM failover chain (Gemini -> Groq -> offline fallback), 1 JSON repair 
   });
 
   assert.ok(assembled.prioritized_questions.length >= 4);
-  assert.ok(assembled.prioritized_questions.length <= 7);
+  assert.ok(assembled.prioritized_questions.length <= 12);
+  assert.ok(
+    assembled.prioritized_questions.filter((q) => q.priority === "P1").length <=
+      6,
+  );
 
   for (const key of BRIEF_DOMAIN_KEYS) {
     assert.equal(assembled.editable_brief[key].value, UNRESOLVED_FALLBACK);
@@ -1263,4 +1276,459 @@ test("18. T2: Two sources (A request, B reply) verify each quote only against it
 
   assert.equal(verified.discarded.length, 2);
   assert.equal(verified.editable_brief.timeline.value, UNRESOLVED_FALLBACK);
+});
+
+test("19. T4: Template-based questions match 02_LLM_PROMPTS.md §3 and P1/P2 rules", () => {
+  const questions = generateDeterministicQuestions({
+    claims: [
+      {
+        id: "c1",
+        domain: "deliverables",
+        decisionId: "D1",
+        status: "confirmed",
+        quote: "bakery website",
+        sourceId: "A",
+        start: 0,
+        end: 14,
+        matchType: "exact",
+        smellTags: [],
+        reason: "Verified",
+      },
+      {
+        id: "u1",
+        domain: "audience_style",
+        decisionId: "A2",
+        status: "unclear",
+        quote: "modern",
+        sourceId: "A",
+        start: 15,
+        end: 21,
+        matchType: "exact",
+        smellTags: ["vague"],
+        reason: "Vague",
+      },
+      {
+        id: "u2",
+        domain: "features",
+        decisionId: "F2",
+        status: "unclear",
+        quote: "Stripe if budget allows",
+        sourceId: "A",
+        start: 22,
+        end: 45,
+        matchType: "exact",
+        smellTags: ["hedge"],
+        reason: "Hedged",
+      },
+      {
+        id: "u3",
+        domain: "timeline",
+        decisionId: "L1",
+        status: "unclear",
+        quote: "next Friday",
+        sourceId: "A",
+        start: 46,
+        end: 57,
+        matchType: "exact",
+        smellTags: ["relative_date"],
+        reason: "needs a calendar date",
+      },
+      {
+        id: "u4",
+        domain: "technical",
+        decisionId: "T1",
+        status: "unclear",
+        quote: "WordPress",
+        sourceId: "A",
+        start: 58,
+        end: 67,
+        matchType: "exact",
+        smellTags: ["conflict"],
+        reason: 'Conflicting statements cited: "WordPress" vs "custom Next.js".',
+      },
+    ],
+    missingDecisions: [
+      {
+        domain: "deliverables",
+        decision_id: "D2",
+        priority: "P1",
+        topic: "D2 missing",
+        impact: "Size",
+      },
+      {
+        domain: "budget",
+        decision_id: "B1",
+        priority: "P1",
+        topic: "B1 missing",
+        impact: "Budget",
+      },
+      {
+        domain: "responsibilities_acceptance",
+        decision_id: "R2",
+        priority: "P1",
+        topic: "R2 missing",
+        impact: "Done",
+      },
+      {
+        domain: "responsibilities_acceptance",
+        decision_id: "R3",
+        priority: "P2",
+        topic: "R3 missing",
+        impact: "Revisions",
+      },
+    ],
+  });
+
+  const d2Q = questions.find((q) => q.domain === "deliverables");
+  assert.ok(d2Q);
+  assert.equal(d2Q.priority, "P1");
+  assert.ok(d2Q.question.includes('How many pages should "bakery website" include?'));
+
+  const conflictQ = questions.find((q) => q.domain === "technical");
+  assert.ok(conflictQ);
+  assert.equal(conflictQ.priority, "P1");
+  assert.equal(
+    conflictQ.question,
+    "You mention “WordPress” and “custom Next.js”. Which one applies?",
+  );
+
+  const l1Q = questions.find((q) => q.domain === "timeline");
+  assert.equal(l1Q?.priority, "P1");
+  assert.equal(
+    l1Q?.question,
+    "You wrote “next Friday”. Which calendar date does that mean?",
+  );
+
+  const f2Q = questions.find((q) => q.domain === "features");
+  assert.equal(f2Q?.priority, "P2");
+  assert.equal(
+    f2Q?.question,
+    "You said “Stripe if budget allows”. Is this required or optional?",
+  );
+
+  const a2Q = questions.find((q) => q.domain === "audience_style");
+  assert.equal(a2Q?.priority, "P2");
+  assert.ok(a2Q?.question.includes("You said “modern”. Can you share 2 examples"));
+
+  const b1Q = questions.find((q) => q.domain === "budget");
+  assert.equal(b1Q?.priority, "P1");
+  assert.equal(
+    b1Q?.question,
+    "What budget or rate range should I plan around?",
+  );
+
+  const r2Q = questions.find(
+    (q) =>
+      q.domain === "responsibilities_acceptance" && q.priority === "P1",
+  );
+  assert.ok(r2Q?.question.includes("this is finished"));
+
+  const r3Q = questions.find(
+    (q) =>
+      q.domain === "responsibilities_acceptance" && q.priority === "P2",
+  );
+  assert.equal(r3Q?.question, "How many rounds of revisions are included?");
+});
+
+test("20. T4: Question generator merges >=3 unresolved per domain and enforces P1<=6 and total<=12 caps", () => {
+  const allMissing = DECISION_CATALOG.map((entry) => ({
+    domain: entry.domain,
+    decision_id: entry.id,
+    priority: entry.priority,
+    topic: `${entry.id} missing`,
+    impact: entry.description,
+  }));
+
+  const merged = generateDeterministicQuestions({
+    claims: [],
+    missingDecisions: allMissing,
+  });
+
+  const p1Count = merged.filter((q) => q.priority === "P1").length;
+  assert.ok(p1Count <= 6, `Expected P1 <= 6, got ${p1Count}`);
+  assert.ok(merged.length <= 12, `Expected total <= 12, got ${merged.length}`);
+  assert.equal(
+    merged.filter((q) => q.domain === "content").length,
+    1,
+    "3 unresolved content decisions should merge into 1 question",
+  );
+  assert.equal(
+    merged.filter((q) => q.domain === "features").length,
+    1,
+    "3 unresolved feature decisions should merge into 1 question",
+  );
+
+  // Overflow with multiple conflicts (>6 P1s) still strictly respects P1 <= 6 and total <= 12.
+  const overflowConflicts = DECISION_CATALOG.slice(0, 8).map((entry, idx) => ({
+    id: `conf-u-${idx}`,
+    domain: entry.domain,
+    decisionId: entry.id,
+    status: "unclear" as const,
+    quote: `quote-${idx}`,
+    sourceId: "A" as const,
+    start: idx * 10,
+    end: idx * 10 + 5,
+    matchType: "exact" as const,
+    smellTags: ["conflict"],
+    reason: `Conflicting statements cited: "optA-${idx}" vs "optB-${idx}".`,
+  }));
+
+  const capped = generateDeterministicQuestions({
+    claims: overflowConflicts,
+    missingDecisions: allMissing.slice(8),
+  });
+  assert.ok(capped.filter((q) => q.priority === "P1").length <= 6);
+  assert.ok(capped.length <= 12);
+});
+
+test("21. T4: Optional LLM question polish is off by default and protects quoted client words", async () => {
+  const original = [
+    {
+      id: "q-1",
+      priority: "P1" as const,
+      domain: "deliverables" as const,
+      question: 'How many pages should "bakery website" include? (e.g., 1, 3–5, 6+)',
+      rationale: "Scope",
+    },
+    {
+      id: "q-2",
+      priority: "P2" as const,
+      domain: "audience_style" as const,
+      question: "You said “modern”. Can you share 2 examples you like?",
+      rationale: "Style",
+    },
+  ];
+
+  // Off by default -> never calls polishCall.
+  let called = false;
+  const untouched = await polishQuestionsTone(original, {
+    polishCall: async () => {
+      called = true;
+      return "{}";
+    },
+  });
+  assert.equal(called, false);
+  assert.deepEqual(untouched, original);
+
+  // Enabled -> keeps question that preserves quoted words, rejects one that alters/drops quoted words.
+  const polished = await polishQuestionsTone(original, {
+    enabled: true,
+    polishCall: async () =>
+      JSON.stringify({
+        questions: [
+          {
+            id: "q-1",
+            text: 'Could you share how many pages "bakery website" should include (e.g., 1, 3–5, or 6+)?',
+          },
+          {
+            id: "q-2",
+            // Dropped quoted "modern" -> must revert to original
+            text: "Can you share 2 websites whose design you like?",
+          },
+        ],
+      }),
+  });
+
+  assert.equal(
+    polished[0].question,
+    'Could you share how many pages "bakery website" should include (e.g., 1, 3–5, or 6+)?',
+  );
+  assert.equal(polished[1].question, original[1].question);
+});
+
+test("22. T4: Brief assembler §7 formatting, Unclear beats Confirmed, (TBC) checklist, disclaimer, and readiness", () => {
+  const assembled = assembleBriefFromAudit({
+    confirmedItems: [
+      {
+        id: "conf-1",
+        decision_id: "B1",
+        source_quote: "$4,500",
+        source_id: "A",
+        domain: "budget",
+        summary: "$4,500",
+        deliverable_candidate: null,
+        start: 10,
+        end: 16,
+        verification_method: "exact",
+        similarity: 1,
+        needs_human_check: false,
+      },
+      {
+        id: "conf-2",
+        decision_id: "D1",
+        source_quote: "bakery website",
+        source_id: "A",
+        domain: "deliverables",
+        summary: "bakery website",
+        deliverable_candidate: "bakery website",
+        start: 20,
+        end: 34,
+        verification_method: "exact",
+        similarity: 1,
+        needs_human_check: false,
+      },
+    ],
+    unclearItems: [
+      {
+        id: "unclear-1",
+        decision_id: "D2",
+        source_quote: "a few pages",
+        source_id: "A",
+        domain: "deliverables",
+        summary: 'Quantity: "a few pages"',
+        ambiguity_reason: "Unquantified scope",
+        start: 36,
+        end: 47,
+        verification_method: "exact",
+        similarity: 1,
+        needs_human_check: false,
+      },
+      {
+        id: "unclear-2",
+        decision_id: "F2",
+        source_quote: "Stripe if possible",
+        source_id: "A",
+        domain: "features",
+        summary: 'Integrations: "Stripe if possible"',
+        ambiguity_reason: "Hedged",
+        start: 50,
+        end: 68,
+        verification_method: "exact",
+        similarity: 1,
+        needs_human_check: false,
+      },
+    ],
+  });
+
+  // Unclear in deliverables beats Confirmed -> deliverables status must be Unclear.
+  assert.equal(assembled.editable_brief.budget.status, "Confirmed");
+  assert.equal(assembled.editable_brief.deliverables.status, "Unclear");
+  assert.equal(assembled.editable_brief.deliverables.value, UNRESOLVED_FALLBACK);
+  assert.equal(assembled.editable_brief.timeline.status, "Missing");
+
+  // Checklist contains confirmed deliverable and (TBC)-prefixed unclear deliverable/feature.
+  assert.ok(
+    assembled.deliverables_checklist.some(
+      (item) => item.title === "bakery website" && item.status === "confirmed",
+    ),
+  );
+  assert.ok(
+    assembled.deliverables_checklist.some(
+      (item) =>
+        item.title === "(TBC) Stripe if possible" && item.status === "unclear",
+    ),
+  );
+
+  const sampleQuestions = [
+    {
+      id: "q-1",
+      priority: "P1" as const,
+      domain: "deliverables" as const,
+      question: "How many pages?",
+      rationale: "Size",
+    },
+    {
+      id: "q-2",
+      priority: "P1" as const,
+      domain: "timeline" as const,
+      question: "What date?",
+      rationale: "Deadline",
+    },
+  ];
+
+  const readiness = computeReadinessSummary(
+    assembled.editable_brief,
+    sampleQuestions,
+  );
+  assert.equal(readiness.text, "1 of 8 domains confirmed. 2 P1 questions open.");
+
+  const md = formatBriefAsMarkdown(
+    assembled.editable_brief,
+    assembled.deliverables_checklist,
+    sampleQuestions,
+  );
+  assert.ok(md.includes(BRIEF_HEADER_DISCLAIMER));
+  assert.ok(md.includes("1 of 8 domains confirmed. 2 P1 questions open."));
+  assert.ok(md.includes('- Budget & Payment: "$4,500" [A:10–16]'));
+  assert.ok(md.includes('**To be confirmed** (client said "a few pages"'));
+  assert.ok(md.includes("- [ ] (TBC) Stripe if possible"));
+
+  const plain = formatBriefAsPlainText(
+    assembled.editable_brief,
+    assembled.deliverables_checklist,
+    sampleQuestions,
+  );
+  assert.ok(plain.includes(BRIEF_HEADER_DISCLAIMER));
+  assert.ok(plain.includes("[ ] (TBC) Stripe if possible"));
+});
+
+test("23. T4: User edits and User-added promotions persist across audit sync with original_value intact", () => {
+  const initial = assembleBriefFromAudit({
+    confirmedItems: [
+      {
+        id: "conf-1",
+        decision_id: "B1",
+        source_quote: "$4,500",
+        source_id: "A",
+        domain: "budget",
+        summary: "$4,500",
+        deliverable_candidate: null,
+        start: 0,
+        end: 6,
+        verification_method: "exact",
+        similarity: 1,
+        needs_human_check: false,
+      },
+    ],
+    unclearItems: [],
+  });
+
+  const editedBrief = {
+    ...initial.editable_brief,
+    timeline: {
+      ...initial.editable_brief.timeline,
+      status: "Confirmed" as const,
+      value: "Confirmed by client on call: June 30, 2027",
+      original_value: UNRESOLVED_FALLBACK,
+      user_added: true,
+    },
+  };
+
+  const synced = syncBriefAfterAuditChange({
+    previousBrief: editedBrief,
+    manuallyEditedDomains: new Set(["timeline"]),
+    userAddedDomains: new Set(["timeline"]),
+    confirmedItems: [
+      {
+        id: "conf-1",
+        decision_id: "B1",
+        source_quote: "$4,500",
+        source_id: "A",
+        domain: "budget",
+        summary: "$4,500",
+        deliverable_candidate: null,
+        start: 0,
+        end: 6,
+        verification_method: "exact",
+        similarity: 1,
+        needs_human_check: false,
+      },
+    ],
+    unclearItems: [],
+  });
+
+  assert.equal(synced.editable_brief.timeline.status, "Confirmed");
+  assert.equal(synced.editable_brief.timeline.user_added, true);
+  assert.equal(
+    synced.editable_brief.timeline.value,
+    "Confirmed by client on call: June 30, 2027",
+  );
+  assert.equal(synced.editable_brief.timeline.original_value, UNRESOLVED_FALLBACK);
+
+  const md = formatBriefAsMarkdown(
+    synced.editable_brief,
+    synced.deliverables_checklist,
+    [],
+  );
+  assert.ok(md.includes("(User-added)"));
 });
