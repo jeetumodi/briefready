@@ -3,17 +3,18 @@ import { HygieneError, sanitizeClientRequest } from "@/lib/pipeline/hygiene";
 import { extractBriefSignals } from "@/lib/pipeline/llm-client";
 import { polishQuestionsTone } from "@/lib/pipeline/questions";
 import {
-  InMemoryRateLimiter,
+  createRateLimiter,
   extractClientIp,
+  type RateLimiterBackend,
 } from "@/lib/pipeline/rate-limit";
 import { scanRequirementsSmells } from "@/lib/pipeline/smell-scanner";
 import { verifyAndAssemble } from "@/lib/pipeline/span-verifier";
 
-let rateLimiter: InMemoryRateLimiter | null = null;
+let rateLimiter: RateLimiterBackend | null = null;
 
-function getRateLimiter(): InMemoryRateLimiter {
+function getRateLimiter(): RateLimiterBackend {
   if (!rateLimiter) {
-    rateLimiter = new InMemoryRateLimiter();
+    rateLimiter = createRateLimiter();
   }
   return rateLimiter;
 }
@@ -22,8 +23,17 @@ export async function POST(request: Request) {
   const startedAt = performance.now();
 
   const clientIp = extractClientIp(request);
-  const limitDecision = getRateLimiter().check(clientIp);
+  const limitDecision = await getRateLimiter().check(clientIp);
+  const limitBackend = limitDecision.backend ?? "in-memory";
   if (!limitDecision.allowed) {
+    console.info(
+      "[analyze]",
+      JSON.stringify({
+        status: 429,
+        code: "RATE_LIMIT_EXCEEDED",
+        rateLimitBackend: limitBackend,
+      }),
+    );
     return NextResponse.json(
       {
         error: "Rate limit exceeded. Please wait before submitting another analysis.",
@@ -36,6 +46,7 @@ export async function POST(request: Request) {
           "Retry-After": String(limitDecision.retryAfterSeconds),
           "X-RateLimit-Limit": String(limitDecision.limit),
           "X-RateLimit-Remaining": "0",
+          "X-RateLimit-Backend": limitBackend,
         },
       },
     );
@@ -90,11 +101,28 @@ export async function POST(request: Request) {
         ? assembled
         : { ...assembled, prioritized_questions: polishedQuestions };
 
+    // Log operational metadata only; never log raw request text or raw IPs.
+    console.info(
+      "[analyze]",
+      JSON.stringify({
+        status: 200,
+        inputLength: hygiene.displayText.length,
+        provider: result.meta.provider,
+        latencyMs: Math.round(result.meta.latency_ms),
+        verifiedCount: result.stats.verified,
+        discardedCount: result.stats.discarded,
+        downgradedCount: result.meta.downgraded_count,
+        strippedUnicodeTags: result.meta.stripped_unicode_tags,
+        rateLimitBackend: limitBackend,
+      }),
+    );
+
     return NextResponse.json(result, {
       status: 200,
       headers: {
         "X-RateLimit-Limit": String(limitDecision.limit),
         "X-RateLimit-Remaining": String(limitDecision.remaining),
+        "X-RateLimit-Backend": limitBackend,
       },
     });
   } catch (error) {

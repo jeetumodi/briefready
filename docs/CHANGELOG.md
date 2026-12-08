@@ -3,6 +3,13 @@
 All notable changes to BriefReady are documented here for Round 2 and Round 3 judging verification.
 
 ## [Unreleased]
+### Added — 2026-12-08 (T6: Reliability, Hashed Upstash/Fallback Rate Limiting, Circuit Breaker & `/api/health`)
+- Updated `src/lib/pipeline/rate-limit.ts` (`hashClientIp` using SHA-256 before storage or Redis calls, `UpstashRedisRateLimiter` sliding-window REST implementation for `UPSTASH_REDIS_REST_URL`/`UPSTASH_REDIS_REST_TOKEN` with fail-open fallback to `InMemoryRateLimiter`, and `createRateLimiter` with a one-time startup warning when Upstash env vars are absent) and documented optional env vars in `.env.example`.
+- Added `src/lib/pipeline/circuit-breaker.ts` (`ProviderCircuitBreaker` tracking per-provider failures and skipping Gemini or Groq for 60s after 3 consecutive failures, transitioning through `half_open` on recovery) and updated `src/lib/pipeline/llm-client.ts` with circuit-breaker gating plus 1 retry with exponential backoff before failover.
+- Added `src/lib/pipeline/health.ts` and `src/app/api/health/route.ts` (`GET /api/health` returning `{ ok, providers: { gemini, groq }, mode, rate_limit }` with no secrets, marked request-dynamic for Next.js 16 Cache Components via `connection()`).
+- Updated `src/app/api/analyze/route.ts` to use `createRateLimiter()` and log operational metadata only (zero raw text or raw IP logging), and updated `src/components/workspace/BriefReadyWorkspace.tsx` to surface `/api/health` mode status before and after analysis.
+- Added T6 tests (`Tests 27–30`) to `tests/verifier.test.ts` covering IP hashing, missing-Upstash fallback warning, Upstash REST mocking + fail-open recovery, circuit-breaker open/half-open/closed lifecycle + backoff retry, and zero-secret `/api/health` snapshots (`32/32` passing).
+
 ### Added — 2026-12-08 (T5: Flat Editorial UI v2, Trust Strip, Mode Banner & Responsive Accessibility)
 - Added `src/components/workspace/TrustStrip.tsx` (`verified of total` quotes, `discarded`, `X/8 domains confirmed`, `Y P1 questions open`, removed-suggestion notice when `discarded > 0`, and toggleable `"What does verified mean?"` explanation) and `src/components/workspace/ModeBanner.tsx` (flat `#EFF6FF` banner for `offline-fallback` or `groq` failover mode).
 - Updated `src/app/globals.css` with Design System v2 CSS tokens, global `2px solid #111827` (`2px` offset) `:focus-visible` outlines, and `@media (prefers-reduced-motion: reduce)` handling, with zero gradients, zero shadows, and zero `backdrop-blur`.

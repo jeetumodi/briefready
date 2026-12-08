@@ -7,6 +7,8 @@ import {
   DECISION_IDS,
   getCatalogForPrompt,
 } from "../src/lib/pipeline/catalog.ts";
+import { ProviderCircuitBreaker } from "../src/lib/pipeline/circuit-breaker.ts";
+import { buildHealthStatus } from "../src/lib/pipeline/health.ts";
 import {
   HygieneError,
   UNRESOLVED_FALLBACK,
@@ -21,7 +23,12 @@ import {
   generateDeterministicQuestions,
   polishQuestionsTone,
 } from "../src/lib/pipeline/questions.ts";
-import { InMemoryRateLimiter } from "../src/lib/pipeline/rate-limit.ts";
+import {
+  InMemoryRateLimiter,
+  createRateLimiter,
+  hashClientIp,
+  resetStartupRateLimitWarningForTests,
+} from "../src/lib/pipeline/rate-limit.ts";
 import { SYNTHETIC_SAMPLES } from "../src/lib/pipeline/samples.ts";
 import {
   BRIEF_DOMAIN_KEYS,
@@ -1900,4 +1907,294 @@ test("26. T5 Design System v2 flat UI check: zero gradients, shadows, backdrop-b
     }
   }
   assert.deepEqual(violations, []);
+});
+
+test("27. T6 Rate limiter hashes IPs and falls back to in-memory with startup warning when Upstash env vars are missing", async () => {
+  const hashA = hashClientIp("203.0.113.5", "unit-salt");
+  const hashB = hashClientIp("203.0.113.5", "unit-salt");
+  const hashC = hashClientIp("203.0.113.6", "unit-salt");
+  assert.equal(hashA, hashB);
+  assert.notEqual(hashA, hashC);
+  assert.equal(hashA.length, 64);
+  assert.ok(!hashA.includes("203.0.113.5"));
+
+  const memLimiter = new InMemoryRateLimiter({
+    maxRequests: 2,
+    windowMs: 60_000,
+    hashSalt: "unit-salt",
+  });
+  memLimiter.check("203.0.113.5");
+  const storedKeys = memLimiter.getStoredBucketKeys();
+  assert.equal(storedKeys.length, 1);
+  assert.equal(storedKeys[0], hashA);
+  assert.ok(!storedKeys[0].includes("203.0.113.5"));
+
+  resetStartupRateLimitWarningForTests();
+  const warnings: string[] = [];
+  const limiter = createRateLimiter({
+    env: {},
+    maxRequests: 2,
+    windowMs: 10_000,
+    warn: (msg) => warnings.push(msg),
+  });
+  assert.equal(limiter.backend, "in-memory");
+  assert.equal(warnings.length, 1);
+  assert.ok(warnings[0].includes("in-memory"));
+
+  const first = await limiter.check("198.51.100.1");
+  const second = await limiter.check("198.51.100.1");
+  const third = await limiter.check("198.51.100.1");
+  assert.equal(first.allowed, true);
+  assert.equal(second.allowed, true);
+  assert.equal(third.allowed, false);
+  assert.equal(third.backend, "in-memory");
+});
+
+test("28. T6 Upstash Redis REST rate limiter hashes IP keys and fails open to in-memory on transient error", async () => {
+  const capturedBodies: string[] = [];
+  let shouldFailFetch = false;
+  const warnings: string[] = [];
+
+  const limiter = createRateLimiter({
+    env: {
+      UPSTASH_REDIS_REST_URL: "https://mock-upstash.local",
+      UPSTASH_REDIS_REST_TOKEN: "secret-upstash-token",
+      RATE_LIMIT_HASH_SALT: "salt-28",
+    },
+    maxRequests: 5,
+    windowMs: 60_000,
+    now: () => 10_000,
+    warn: (msg) => warnings.push(msg),
+    fetchImpl: async (_input, init) => {
+      const bodyStr = String(init?.body ?? "");
+      capturedBodies.push(bodyStr);
+      if (shouldFailFetch) {
+        return new Response("Internal Error", { status: 500 });
+      }
+      if (capturedBodies.length === 1) {
+        return new Response(JSON.stringify({ result: [1, 4, 0] }), {
+          status: 200,
+        });
+      }
+      return new Response(JSON.stringify({ result: [0, 0, 29] }), {
+        status: 200,
+      });
+    },
+  });
+
+  assert.equal(limiter.backend, "upstash-redis");
+  const rawIp = "198.51.100.77";
+  const expectedHash = hashClientIp(rawIp, "salt-28");
+
+  const allowed = await limiter.check(rawIp);
+  assert.equal(allowed.allowed, true);
+  assert.equal(allowed.remaining, 4);
+  assert.equal(allowed.backend, "upstash-redis");
+
+  assert.ok(capturedBodies[0].includes(`briefready:rl:${expectedHash}`));
+  assert.ok(!capturedBodies[0].includes(rawIp));
+
+  const blocked = await limiter.check(rawIp);
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.retryAfterSeconds, 29);
+  assert.equal(blocked.backend, "upstash-redis");
+
+  // Simulate Upstash outage -> fail open to InMemoryRateLimiter without leaking raw IP.
+  shouldFailFetch = true;
+  const fallbackDecision = await limiter.check(rawIp);
+  assert.equal(fallbackDecision.allowed, true);
+  assert.equal(fallbackDecision.backend, "in-memory");
+  assert.equal(warnings.length, 1);
+  assert.ok(!warnings[0].includes(rawIp));
+});
+
+test("29. T6 Per-provider circuit breaker opens after 3 failures for 60s and retries once on transient error", async () => {
+  let fakeNow = 1_000_000;
+  const breaker = new ProviderCircuitBreaker({
+    failureThreshold: 3,
+    cooldownMs: 60_000,
+    now: () => fakeNow,
+  });
+
+  const hygiene = sanitizeClientRequest("Need a 5-page marketing website by June 2027.");
+  const smells = scanRequirementsSmells(hygiene.displayText);
+
+  let geminiCalls = 0;
+  let groqCalls = 0;
+
+  const groqValidResponse = JSON.stringify({
+    decisions: [
+      {
+        id: "D1",
+        settled: true,
+        quote: "marketing website",
+        vague: false,
+        hedged: false,
+        conflict_quotes: [],
+      },
+    ],
+    extra_items: [],
+  });
+
+  // 3 failing Gemini request cycles (each retries once -> 2 calls per cycle = 6 total) -> opens circuit.
+  for (let i = 0; i < 3; i += 1) {
+    const outcome = await extractBriefSignals(
+      {
+        wrappedPrompt: hygiene.wrappedPrompt,
+        displayText: hygiene.displayText,
+        smells,
+      },
+      {
+        circuitBreaker: breaker,
+        retryDelayMs: 0,
+        geminiClient: {
+          async generateJson() {
+            geminiCalls += 1;
+            throw new Error("503 Service Unavailable");
+          },
+        },
+        groqClient: {
+          async generateJson() {
+            groqCalls += 1;
+            return groqValidResponse;
+          },
+        },
+      },
+    );
+    assert.equal(outcome.provider, "groq");
+  }
+
+  assert.equal(geminiCalls, 6);
+  assert.equal(groqCalls, 3);
+  assert.equal(breaker.getStatus("gemini").state, "open");
+
+  // 4th request at +10s skips Gemini completely (geminiCalls stays 6).
+  fakeNow += 10_000;
+  const skippedOutcome = await extractBriefSignals(
+    {
+      wrappedPrompt: hygiene.wrappedPrompt,
+      displayText: hygiene.displayText,
+      smells,
+    },
+    {
+      circuitBreaker: breaker,
+      retryDelayMs: 0,
+      geminiClient: {
+        async generateJson() {
+          geminiCalls += 1;
+          return groqValidResponse;
+        },
+      },
+      groqClient: {
+        async generateJson() {
+          groqCalls += 1;
+          return groqValidResponse;
+        },
+      },
+    },
+  );
+  assert.equal(geminiCalls, 6);
+  assert.equal(groqCalls, 4);
+  assert.equal(skippedOutcome.provider, "groq");
+  assert.ok(
+    skippedOutcome.warnings.some((w) => w.includes("circuit breaker is open")),
+  );
+
+  // After 60s cooldown, Gemini recovers via single transient retry -> circuit closes.
+  fakeNow += 55_000;
+  assert.equal(breaker.getStatus("gemini").state, "half_open");
+  let probeAttempts = 0;
+  const recoveredOutcome = await extractBriefSignals(
+    {
+      wrappedPrompt: hygiene.wrappedPrompt,
+      displayText: hygiene.displayText,
+      smells,
+    },
+    {
+      circuitBreaker: breaker,
+      retryDelayMs: 0,
+      geminiClient: {
+        async generateJson() {
+          probeAttempts += 1;
+          if (probeAttempts === 1) {
+            throw new Error("429 Transient rate limit");
+          }
+          return groqValidResponse;
+        },
+      },
+      groqApiKey: "",
+    },
+  );
+  assert.equal(probeAttempts, 2);
+  assert.equal(recoveredOutcome.provider, "gemini");
+  assert.equal(breaker.getStatus("gemini").state, "closed");
+});
+
+test("30. T6 buildHealthStatus reports {ok, providers:{gemini,groq}, mode} with zero secrets", () => {
+  const breaker = new ProviderCircuitBreaker({
+    failureThreshold: 3,
+    cooldownMs: 60_000,
+    now: () => 50_000,
+  });
+
+  const offlineHealth = buildHealthStatus({
+    env: {},
+    circuitBreaker: breaker,
+  });
+  assert.equal(offlineHealth.ok, true);
+  assert.equal(offlineHealth.mode, "offline-fallback");
+  assert.equal(offlineHealth.providers.gemini.configured, false);
+  assert.equal(offlineHealth.providers.groq.configured, false);
+  assert.equal(offlineHealth.rate_limit.backend, "in-memory");
+
+  const secretGemini = "AIzaSy-secret-gemini-value";
+  const secretGroq = "gsk_secret-groq-value";
+  const secretUpstashToken = "AXYZ-secret-redis-token";
+
+  const healthyEnv = {
+    GEMINI_API_KEY: secretGemini,
+    GROQ_API_KEY: secretGroq,
+    UPSTASH_REDIS_REST_URL: "https://my-redis.upstash.io",
+    UPSTASH_REDIS_REST_TOKEN: secretUpstashToken,
+  };
+
+  const liveHealth = buildHealthStatus({
+    env: healthyEnv,
+    circuitBreaker: breaker,
+  });
+  assert.equal(liveHealth.ok, true);
+  assert.equal(liveHealth.mode, "gemini");
+  assert.equal(liveHealth.providers.gemini.available, true);
+  assert.equal(liveHealth.providers.groq.available, true);
+  assert.equal(liveHealth.rate_limit.backend, "upstash-redis");
+
+  const serialized = JSON.stringify(liveHealth);
+  assert.ok(!serialized.includes(secretGemini));
+  assert.ok(!serialized.includes(secretGroq));
+  assert.ok(!serialized.includes(secretUpstashToken));
+  assert.ok(!serialized.includes("my-redis.upstash.io"));
+
+  // Open Gemini breaker -> mode switches cleanly to groq.
+  breaker.recordFailure("gemini");
+  breaker.recordFailure("gemini");
+  breaker.recordFailure("gemini");
+  const failoverHealth = buildHealthStatus({
+    env: healthyEnv,
+    circuitBreaker: breaker,
+  });
+  assert.equal(failoverHealth.mode, "groq");
+  assert.equal(failoverHealth.providers.gemini.circuit, "open");
+  assert.equal(failoverHealth.providers.gemini.available, false);
+  assert.equal(failoverHealth.providers.gemini.cooldown_remaining_seconds, 60);
+
+  // Open Groq breaker too -> mode switches to offline-fallback while ok remains true.
+  breaker.recordFailure("groq");
+  breaker.recordFailure("groq");
+  breaker.recordFailure("groq");
+  const degradedHealth = buildHealthStatus({
+    env: healthyEnv,
+    circuitBreaker: breaker,
+  });
+  assert.equal(degradedHealth.ok, true);
+  assert.equal(degradedHealth.mode, "offline-fallback");
 });

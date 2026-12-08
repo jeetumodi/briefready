@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   CheckSquare,
   ClipboardList,
@@ -11,6 +11,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { UNRESOLVED_FALLBACK } from "@/lib/pipeline/hygiene";
+import type { HealthStatus } from "@/lib/pipeline/health";
 import { SYNTHETIC_SAMPLES } from "@/lib/pipeline/samples";
 import {
   BRIEF_DOMAIN_MAP,
@@ -53,6 +54,22 @@ function formatProviderLabel(meta: VerifiedAnalysisResult["meta"]): string {
       return `Groq Failover (${meta.model})`;
     case "offline-fallback":
       return "Offline Deterministic Fallback";
+  }
+}
+
+function formatHealthModeLabel(health: HealthStatus): string {
+  switch (health.mode) {
+    case "gemini":
+      return "Mode: Gemini AI";
+    case "groq":
+      return health.providers.gemini.circuit === "open"
+        ? `Mode: Groq Failover (Gemini paused ${health.providers.gemini.cooldown_remaining_seconds}s)`
+        : "Mode: Groq Failover";
+    case "offline-fallback":
+      return health.providers.gemini.circuit === "open" ||
+        health.providers.groq.circuit === "open"
+        ? "Mode: Offline Fallback (circuits open)"
+        : "Mode: Offline Deterministic";
   }
 }
 
@@ -104,6 +121,22 @@ export function BriefReadyWorkspace() {
   const [activeSavedBriefId, setActiveSavedBriefId] = useState<string | null>(
     null,
   );
+  const [healthStatus, setHealthStatus] = useState<HealthStatus | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch("/api/health", { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: HealthStatus | null) => {
+        if (data?.ok) {
+          setHealthStatus(data);
+        }
+      })
+      .catch(() => {
+        // Ignore offline/abort errors for non-blocking health probe.
+      });
+    return () => controller.abort();
+  }, []);
 
   const readiness = useMemo(
     () =>
@@ -194,6 +227,16 @@ export function BriefReadyWorkspace() {
       setLiveAnnouncement(message);
     } finally {
       setIsAnalyzing(false);
+      void fetch("/api/health")
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: HealthStatus | null) => {
+          if (data?.ok) {
+            setHealthStatus(data);
+          }
+        })
+        .catch(() => {
+          // Ignore non-blocking health refresh failures.
+        });
     }
   }
 
@@ -681,7 +724,7 @@ export function BriefReadyWorkspace() {
               ))}
             </select>
 
-            {analysisMeta && (
+            {analysisMeta ? (
               <>
                 <span className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-[#D0D7DE] bg-[#F8F9FA] px-2.5 py-1 font-mono text-xs text-[#111827]">
                   <ShieldCheck
@@ -697,6 +740,16 @@ export function BriefReadyWorkspace() {
                   </span>
                 )}
               </>
+            ) : (
+              healthStatus && (
+                <span className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-[#D0D7DE] bg-[#F8F9FA] px-2.5 py-1 font-mono text-xs text-[#111827]">
+                  <ShieldCheck
+                    className="h-3.5 w-3.5 text-[#14532D]"
+                    aria-hidden="true"
+                  />
+                  {formatHealthModeLabel(healthStatus)}
+                </span>
+              )
             )}
             <AuthHistoryBar
               hasAnalysis={hasResults}
