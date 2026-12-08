@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import {
   DECISION_CATALOG,
   DECISION_IDS,
   getCatalogForPrompt,
 } from "../src/lib/pipeline/catalog.ts";
+import { ProviderCircuitBreaker } from "../src/lib/pipeline/circuit-breaker.ts";
+import { buildHealthStatus } from "../src/lib/pipeline/health.ts";
 import {
   HygieneError,
   UNRESOLVED_FALLBACK,
@@ -15,7 +19,16 @@ import {
   extractBriefSignals,
   normalizeLlmExtraction,
 } from "../src/lib/pipeline/llm-client.ts";
-import { InMemoryRateLimiter } from "../src/lib/pipeline/rate-limit.ts";
+import {
+  generateDeterministicQuestions,
+  polishQuestionsTone,
+} from "../src/lib/pipeline/questions.ts";
+import {
+  InMemoryRateLimiter,
+  createRateLimiter,
+  hashClientIp,
+  resetStartupRateLimitWarningForTests,
+} from "../src/lib/pipeline/rate-limit.ts";
 import { SYNTHETIC_SAMPLES } from "../src/lib/pipeline/samples.ts";
 import {
   BRIEF_DOMAIN_KEYS,
@@ -23,8 +36,10 @@ import {
 } from "../src/lib/pipeline/schema.ts";
 import { scanRequirementsSmells } from "../src/lib/pipeline/smell-scanner.ts";
 import {
+  assembleBriefFromAudit,
   verifyAndAssemble,
   verifyQuoteSpan,
+  verifyQuoteSpanWithReason,
 } from "../src/lib/pipeline/span-verifier.ts";
 import {
   SaveBriefPayloadSchema,
@@ -33,9 +48,17 @@ import {
 } from "../src/lib/supabase/briefs-schema.ts";
 import { getSupabaseConfig } from "../src/lib/supabase/config.ts";
 import {
+  BRIEF_HEADER_DISCLAIMER,
+  buildHighlightAriaLabel,
   buildSourceHighlightSegments,
+  computeReadinessSummary,
+  filterIncludedQuestions,
   formatBriefAsMarkdown,
+  formatBriefAsPlainText,
   formatQuestionsForCopy,
+  formatTrustStripSummary,
+  getModeBannerInfo,
+  syncBriefAfterAuditChange,
 } from "../src/lib/workspace-helpers.ts";
 
 test("1. Exact and normalized substring verification with accurate [start, end] offsets", () => {
@@ -348,7 +371,11 @@ test("5. LLM failover chain (Gemini -> Groq -> offline fallback), 1 JSON repair 
   });
 
   assert.ok(assembled.prioritized_questions.length >= 4);
-  assert.ok(assembled.prioritized_questions.length <= 7);
+  assert.ok(assembled.prioritized_questions.length <= 12);
+  assert.ok(
+    assembled.prioritized_questions.filter((q) => q.priority === "P1").length <=
+      6,
+  );
 
   for (const key of BRIEF_DOMAIN_KEYS) {
     assert.equal(assembled.editable_brief[key].value, UNRESOLVED_FALLBACK);
@@ -828,4 +855,1346 @@ test("11. Mocked LLM returning fabricated quotes in decisions and extra_items is
   assert.equal(verified.editable_brief.budget.value, UNRESOLVED_FALLBACK);
   assert.equal(verified.editable_brief.timeline.value, UNRESOLVED_FALLBACK);
   assert.equal(verified.editable_brief.technical.value, UNRESOLVED_FALLBACK);
+});
+
+test("12. T2: Exact, curly quotes, double spaces, line breaks, mixed case, and NFKC normalization", () => {
+  const raw =
+    "Need a 5-Page Website.\r\n“Budget   is $4,500”\r\nwith ﬁle upload and ５ templates.";
+
+  const exact = verifyQuoteSpan(raw, "5-Page Website");
+  assert.ok(exact);
+  assert.equal(exact.method, "exact");
+  assert.equal(raw.slice(exact.start, exact.end), "5-Page Website");
+
+  const curlyAndSpaces = verifyQuoteSpan(raw, '"budget is $4,500"');
+  assert.ok(curlyAndSpaces);
+  assert.equal(curlyAndSpaces.method, "normalized_exact");
+  assert.equal(
+    raw.slice(curlyAndSpaces.start, curlyAndSpaces.end),
+    "“Budget   is $4,500”",
+  );
+
+  const lineBreakAndMixedCase = verifyQuoteSpan(
+    raw,
+    "need a 5-page website. “budget is $4,500”",
+  );
+  assert.ok(lineBreakAndMixedCase);
+  assert.equal(lineBreakAndMixedCase.method, "normalized_exact");
+  assert.equal(
+    raw.slice(lineBreakAndMixedCase.start, lineBreakAndMixedCase.end),
+    "Need a 5-Page Website.\r\n“Budget   is $4,500”",
+  );
+
+  const nfkc = verifyQuoteSpan(raw, "with file upload and 5 templates");
+  assert.ok(nfkc);
+  assert.equal(nfkc.method, "normalized_exact");
+  assert.equal(
+    raw.slice(nfkc.start, nfkc.end),
+    "with ﬁle upload and ５ templates",
+  );
+});
+
+test("13. T2: Truncated quotes, paraphrases, and changed numbers/dates/currencies", () => {
+  const source =
+    "We will build 5 pages for our bakery website for $4,500 by June 15, 2027.";
+
+  // Faithful substring truncation succeeds via exact match.
+  const faithfulTrunc = verifyQuoteSpan(
+    source,
+    "5 pages for our bakery website",
+  );
+  assert.ok(faithfulTrunc);
+  assert.equal(faithfulTrunc.method, "exact");
+  assert.equal(
+    source.slice(faithfulTrunc.start, faithfulTrunc.end),
+    "5 pages for our bakery website",
+  );
+
+  // Unfaithful ellipsis truncation omitting middle/ending content is rejected.
+  assert.equal(
+    verifyQuoteSpan(source, "We will build 5 pages ... by June 15, 2027."),
+    null,
+  );
+  assert.equal(verifyQuoteSpan(source, "We will build 5..."), null);
+  assert.equal(verifyQuoteSpan(source, "for $4,5..."), null);
+
+  // Paraphrase is rejected.
+  assert.equal(
+    verifyQuoteSpan(
+      source,
+      "Create five web pages for our pastry shop by mid-June",
+    ),
+    null,
+  );
+
+  // Changed number ("5 pages" vs "6 pages") with >0.92 string similarity MUST be rejected.
+  const changedNum = verifyQuoteSpanWithReason(
+    source,
+    "We will build 6 pages for our bakery website for $4,500 by June 15, 2027.",
+  );
+  assert.equal(changedNum.match, null);
+  assert.ok(changedNum.reason?.toLowerCase().includes("number"));
+
+  // Changed currency symbol and changed month are rejected even at high char similarity.
+  assert.equal(
+    verifyQuoteSpan(
+      source,
+      "We will build 5 pages for our bakery website for €4,500 by June 15, 2027.",
+    ),
+    null,
+  );
+  assert.equal(
+    verifyQuoteSpan(
+      source,
+      "We will build 5 pages for our bakery website for $4,500 by July 15, 2027.",
+    ),
+    null,
+  );
+});
+
+test("14. T2: Empty, too-short (<3), and too-long (>300) quotes go to discarded and never claims", () => {
+  const longText = `${"a".repeat(310)} bakery website.`;
+  const extraction = normalizeLlmExtraction(
+    JSON.stringify({
+      decisions: [
+        {
+          id: "D1",
+          settled: true,
+          quote: "bakery website",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "D2",
+          settled: true,
+          quote: "5",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "F1",
+          settled: true,
+          quote: "  ab  ",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "F2",
+          settled: true,
+          quote: "   ",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "C1",
+          settled: true,
+          quote: "a".repeat(301),
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+      ],
+      extra_items: [
+        { quote: "xy", domain: "features", type: "feature" },
+        { quote: "a".repeat(305), domain: "technical", type: "constraint" },
+      ],
+    }),
+  );
+
+  const verified = verifyAndAssemble({
+    displayText: longText,
+    extraction,
+    smells: [],
+    provider: "gemini",
+    model: "gemini-2.5-flash",
+    strippedUnicodeTags: 0,
+    escapedDelimiters: 0,
+    latencyMs: 5,
+    warnings: [],
+  });
+
+  assert.equal(verified.claims.length, 1);
+  assert.equal(verified.claims[0].decisionId, "D1");
+  assert.equal(verified.discarded.length, 6);
+  assert.equal(verified.stats.verified, 1);
+  assert.equal(verified.stats.discarded, 6);
+  assert.equal(verified.meta.downgraded_count, 6);
+  assert.ok(verified.discarded.some((d) => d.why.includes("shorter than 3")));
+  assert.ok(verified.discarded.some((d) => d.why.includes("empty")));
+  assert.ok(verified.discarded.some((d) => d.why.includes("exceeds 300")));
+  assert.equal(verified.missing_decisions.length, 22);
+});
+
+test("15. T2: Duplicate span cited twice keeps both claims and flags them", () => {
+  const source = "We need a 5-page bakery website.";
+  const extraction = normalizeLlmExtraction(
+    JSON.stringify({
+      decisions: [
+        {
+          id: "D1",
+          settled: true,
+          quote: "5-page bakery website",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "D2",
+          settled: true,
+          quote: "5-page bakery website",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+      ],
+      extra_items: [],
+    }),
+  );
+
+  const verified = verifyAndAssemble({
+    displayText: source,
+    extraction,
+    smells: [],
+    provider: "gemini",
+    model: "gemini-2.5-flash",
+    strippedUnicodeTags: 0,
+    escapedDelimiters: 0,
+    latencyMs: 4,
+    warnings: [],
+  });
+
+  assert.equal(verified.claims.length, 2);
+  assert.equal(verified.confirmed_items.length, 2);
+  assert.equal(verified.claims[0].duplicateSpan, true);
+  assert.equal(verified.claims[1].duplicateSpan, true);
+  assert.equal(verified.confirmed_items[0].duplicate_span, true);
+  assert.equal(verified.confirmed_items[1].duplicate_span, true);
+  assert.ok(
+    verified.meta.warnings.some((w) => w.toLowerCase().includes("duplicate span")),
+  );
+});
+
+test("16. T2: Raw offsets stay exact with astral emojis and zero-width characters", () => {
+  const raw =
+    "🚀🔥 Build\u200B a 5-page\u200C site for 👨‍👩‍👧‍👦 teams\u2060\uFEFF by June\u200E 15, 2027.";
+
+  const extraction = normalizeLlmExtraction(
+    JSON.stringify({
+      decisions: [
+        {
+          id: "D1",
+          settled: true,
+          quote: "build a 5-page site for 👨‍👩‍👧‍👦 teams",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "L1",
+          settled: true,
+          quote: "by June 15, 2027",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+      ],
+      extra_items: [],
+    }),
+  );
+
+  const verified = verifyAndAssemble({
+    displayText: raw,
+    extraction,
+    smells: [],
+    provider: "gemini",
+    model: "gemini-2.5-flash",
+    strippedUnicodeTags: 0,
+    escapedDelimiters: 0,
+    latencyMs: 4,
+    warnings: [],
+  });
+
+  assert.equal(verified.claims.length, 2);
+  for (const claim of verified.claims) {
+    assert.ok(claim.start !== undefined && claim.end !== undefined);
+    assert.equal(raw.slice(claim.start, claim.end), claim.quote);
+  }
+  assert.equal(
+    verified.editable_brief.deliverables.value,
+    "Build\u200B a 5-page\u200C site for 👨‍👩‍👧‍👦 teams",
+  );
+  assert.equal(verified.editable_brief.timeline.value, "by June\u200E 15, 2027");
+});
+
+test("17. T2: Stats counts (exact, normalized, fuzzy) and source-substring replacement", () => {
+  const raw =
+    "Build a 5-page bakery site.\n“Budget   is $4,500” and responsive onboarding dashboard required.";
+
+  const extraction = normalizeLlmExtraction(
+    JSON.stringify({
+      decisions: [
+        {
+          id: "D1",
+          settled: true,
+          quote: "5-page bakery site",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "B1",
+          settled: true,
+          quote: '"budget is $4,500"',
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "F1",
+          settled: true,
+          // 1-char typo ("onbaording" vs "onboarding") -> fuzzy match, replaced by source text
+          quote: "responsive onbaording dashboard",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "R1",
+          settled: true,
+          quote: "Approved by CTO Jane Doe",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+      ],
+      extra_items: [],
+    }),
+  );
+
+  const verified = verifyAndAssemble({
+    displayText: raw,
+    extraction,
+    smells: [],
+    provider: "gemini",
+    model: "gemini-2.5-flash",
+    strippedUnicodeTags: 0,
+    escapedDelimiters: 0,
+    latencyMs: 7,
+    warnings: [],
+  });
+
+  assert.deepEqual(verified.stats, {
+    verified: 3,
+    discarded: 1,
+    exact: 1,
+    normalized: 1,
+    fuzzy: 1,
+  });
+
+  const featureClaim = verified.claims.find((c) => c.decisionId === "F1");
+  assert.equal(featureClaim?.matchType, "fuzzy");
+  // LLM typo must be replaced with the actual source substring.
+  assert.equal(featureClaim?.quote, "responsive onboarding dashboard");
+  assert.equal(
+    verified.editable_brief.features.value,
+    "responsive onboarding dashboard",
+  );
+});
+
+test("18. T2: Two sources (A request, B reply) verify each quote only against its own source", () => {
+  const sourceA = "We need a 5-page bakery website.";
+  const sourceB = "Our budget is $4,500 and launch is June 15, 2027.";
+
+  const extraction = normalizeLlmExtraction(
+    JSON.stringify({
+      decisions: [
+        {
+          id: "D1",
+          settled: true,
+          source_id: "A",
+          quote: "5-page bakery website",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "B1",
+          settled: true,
+          source_id: "B",
+          quote: "$4,500",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          // Quote exists in B, NOT in A -> must be rejected when citing source A
+          id: "L1",
+          settled: true,
+          source_id: "A",
+          quote: "June 15, 2027",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          // Quote exists in A, NOT in B -> must be rejected when citing source B
+          id: "D2",
+          settled: true,
+          source_id: "B",
+          quote: "5-page",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+      ],
+      extra_items: [],
+    }),
+  );
+
+  const verified = verifyAndAssemble({
+    displayText: sourceA,
+    sources: [
+      { id: "A", label: "Request", text: sourceA },
+      { id: "B", label: "Client reply", text: sourceB },
+    ],
+    extraction,
+    smells: [],
+    provider: "gemini",
+    model: "gemini-2.5-flash",
+    strippedUnicodeTags: 0,
+    escapedDelimiters: 0,
+    latencyMs: 5,
+    warnings: [],
+  });
+
+  assert.deepEqual(verified.stats, {
+    verified: 2,
+    discarded: 2,
+    exact: 2,
+    normalized: 0,
+    fuzzy: 0,
+  });
+
+  const d1 = verified.claims.find((c) => c.decisionId === "D1")!;
+  assert.equal(d1.sourceId, "A");
+  assert.equal(sourceA.slice(d1.start!, d1.end!), d1.quote);
+
+  const b1 = verified.claims.find((c) => c.decisionId === "B1")!;
+  assert.equal(b1.sourceId, "B");
+  assert.equal(sourceB.slice(b1.start!, b1.end!), b1.quote);
+
+  assert.equal(verified.discarded.length, 2);
+  assert.equal(verified.editable_brief.timeline.value, UNRESOLVED_FALLBACK);
+});
+
+test("19. T4: Template-based questions match 02_LLM_PROMPTS.md §3 and P1/P2 rules", () => {
+  const questions = generateDeterministicQuestions({
+    claims: [
+      {
+        id: "c1",
+        domain: "deliverables",
+        decisionId: "D1",
+        status: "confirmed",
+        quote: "bakery website",
+        sourceId: "A",
+        start: 0,
+        end: 14,
+        matchType: "exact",
+        smellTags: [],
+        reason: "Verified",
+      },
+      {
+        id: "u1",
+        domain: "audience_style",
+        decisionId: "A2",
+        status: "unclear",
+        quote: "modern",
+        sourceId: "A",
+        start: 15,
+        end: 21,
+        matchType: "exact",
+        smellTags: ["vague"],
+        reason: "Vague",
+      },
+      {
+        id: "u2",
+        domain: "features",
+        decisionId: "F2",
+        status: "unclear",
+        quote: "Stripe if budget allows",
+        sourceId: "A",
+        start: 22,
+        end: 45,
+        matchType: "exact",
+        smellTags: ["hedge"],
+        reason: "Hedged",
+      },
+      {
+        id: "u3",
+        domain: "timeline",
+        decisionId: "L1",
+        status: "unclear",
+        quote: "next Friday",
+        sourceId: "A",
+        start: 46,
+        end: 57,
+        matchType: "exact",
+        smellTags: ["relative_date"],
+        reason: "needs a calendar date",
+      },
+      {
+        id: "u4",
+        domain: "technical",
+        decisionId: "T1",
+        status: "unclear",
+        quote: "WordPress",
+        sourceId: "A",
+        start: 58,
+        end: 67,
+        matchType: "exact",
+        smellTags: ["conflict"],
+        reason: 'Conflicting statements cited: "WordPress" vs "custom Next.js".',
+      },
+    ],
+    missingDecisions: [
+      {
+        domain: "deliverables",
+        decision_id: "D2",
+        priority: "P1",
+        topic: "D2 missing",
+        impact: "Size",
+      },
+      {
+        domain: "budget",
+        decision_id: "B1",
+        priority: "P1",
+        topic: "B1 missing",
+        impact: "Budget",
+      },
+      {
+        domain: "responsibilities_acceptance",
+        decision_id: "R2",
+        priority: "P1",
+        topic: "R2 missing",
+        impact: "Done",
+      },
+      {
+        domain: "responsibilities_acceptance",
+        decision_id: "R3",
+        priority: "P2",
+        topic: "R3 missing",
+        impact: "Revisions",
+      },
+    ],
+  });
+
+  const d2Q = questions.find((q) => q.domain === "deliverables");
+  assert.ok(d2Q);
+  assert.equal(d2Q.priority, "P1");
+  assert.ok(d2Q.question.includes('How many pages should "bakery website" include?'));
+
+  const conflictQ = questions.find((q) => q.domain === "technical");
+  assert.ok(conflictQ);
+  assert.equal(conflictQ.priority, "P1");
+  assert.equal(
+    conflictQ.question,
+    "You mention “WordPress” and “custom Next.js”. Which one applies?",
+  );
+
+  const l1Q = questions.find((q) => q.domain === "timeline");
+  assert.equal(l1Q?.priority, "P1");
+  assert.equal(
+    l1Q?.question,
+    "You wrote “next Friday”. Which calendar date does that mean?",
+  );
+
+  const f2Q = questions.find((q) => q.domain === "features");
+  assert.equal(f2Q?.priority, "P2");
+  assert.equal(
+    f2Q?.question,
+    "You said “Stripe if budget allows”. Is this required or optional?",
+  );
+
+  const a2Q = questions.find((q) => q.domain === "audience_style");
+  assert.equal(a2Q?.priority, "P2");
+  assert.ok(a2Q?.question.includes("You said “modern”. Can you share 2 examples"));
+
+  const b1Q = questions.find((q) => q.domain === "budget");
+  assert.equal(b1Q?.priority, "P1");
+  assert.equal(
+    b1Q?.question,
+    "What budget or rate range should I plan around?",
+  );
+
+  const r2Q = questions.find(
+    (q) =>
+      q.domain === "responsibilities_acceptance" && q.priority === "P1",
+  );
+  assert.ok(r2Q?.question.includes("this is finished"));
+
+  const r3Q = questions.find(
+    (q) =>
+      q.domain === "responsibilities_acceptance" && q.priority === "P2",
+  );
+  assert.equal(r3Q?.question, "How many rounds of revisions are included?");
+});
+
+test("20. T4: Question generator merges >=3 unresolved per domain and enforces P1<=6 and total<=12 caps", () => {
+  const allMissing = DECISION_CATALOG.map((entry) => ({
+    domain: entry.domain,
+    decision_id: entry.id,
+    priority: entry.priority,
+    topic: `${entry.id} missing`,
+    impact: entry.description,
+  }));
+
+  const merged = generateDeterministicQuestions({
+    claims: [],
+    missingDecisions: allMissing,
+  });
+
+  const p1Count = merged.filter((q) => q.priority === "P1").length;
+  assert.ok(p1Count <= 6, `Expected P1 <= 6, got ${p1Count}`);
+  assert.ok(merged.length <= 12, `Expected total <= 12, got ${merged.length}`);
+  assert.equal(
+    merged.filter((q) => q.domain === "content").length,
+    1,
+    "3 unresolved content decisions should merge into 1 question",
+  );
+  assert.equal(
+    merged.filter((q) => q.domain === "features").length,
+    1,
+    "3 unresolved feature decisions should merge into 1 question",
+  );
+
+  // Overflow with multiple conflicts (>6 P1s) still strictly respects P1 <= 6 and total <= 12.
+  const overflowConflicts = DECISION_CATALOG.slice(0, 8).map((entry, idx) => ({
+    id: `conf-u-${idx}`,
+    domain: entry.domain,
+    decisionId: entry.id,
+    status: "unclear" as const,
+    quote: `quote-${idx}`,
+    sourceId: "A" as const,
+    start: idx * 10,
+    end: idx * 10 + 5,
+    matchType: "exact" as const,
+    smellTags: ["conflict"],
+    reason: `Conflicting statements cited: "optA-${idx}" vs "optB-${idx}".`,
+  }));
+
+  const capped = generateDeterministicQuestions({
+    claims: overflowConflicts,
+    missingDecisions: allMissing.slice(8),
+  });
+  assert.ok(capped.filter((q) => q.priority === "P1").length <= 6);
+  assert.ok(capped.length <= 12);
+});
+
+test("21. T4: Optional LLM question polish is off by default and protects quoted client words", async () => {
+  const original = [
+    {
+      id: "q-1",
+      priority: "P1" as const,
+      domain: "deliverables" as const,
+      question: 'How many pages should "bakery website" include? (e.g., 1, 3–5, 6+)',
+      rationale: "Scope",
+    },
+    {
+      id: "q-2",
+      priority: "P2" as const,
+      domain: "audience_style" as const,
+      question: "You said “modern”. Can you share 2 examples you like?",
+      rationale: "Style",
+    },
+  ];
+
+  // Off by default -> never calls polishCall.
+  let called = false;
+  const untouched = await polishQuestionsTone(original, {
+    polishCall: async () => {
+      called = true;
+      return "{}";
+    },
+  });
+  assert.equal(called, false);
+  assert.deepEqual(untouched, original);
+
+  // Enabled -> keeps question that preserves quoted words, rejects one that alters/drops quoted words.
+  const polished = await polishQuestionsTone(original, {
+    enabled: true,
+    polishCall: async () =>
+      JSON.stringify({
+        questions: [
+          {
+            id: "q-1",
+            text: 'Could you share how many pages "bakery website" should include (e.g., 1, 3–5, or 6+)?',
+          },
+          {
+            id: "q-2",
+            // Dropped quoted "modern" -> must revert to original
+            text: "Can you share 2 websites whose design you like?",
+          },
+        ],
+      }),
+  });
+
+  assert.equal(
+    polished[0].question,
+    'Could you share how many pages "bakery website" should include (e.g., 1, 3–5, or 6+)?',
+  );
+  assert.equal(polished[1].question, original[1].question);
+});
+
+test("22. T4: Brief assembler §7 formatting, Unclear beats Confirmed, (TBC) checklist, disclaimer, and readiness", () => {
+  const assembled = assembleBriefFromAudit({
+    confirmedItems: [
+      {
+        id: "conf-1",
+        decision_id: "B1",
+        source_quote: "$4,500",
+        source_id: "A",
+        domain: "budget",
+        summary: "$4,500",
+        deliverable_candidate: null,
+        start: 10,
+        end: 16,
+        verification_method: "exact",
+        similarity: 1,
+        needs_human_check: false,
+      },
+      {
+        id: "conf-2",
+        decision_id: "D1",
+        source_quote: "bakery website",
+        source_id: "A",
+        domain: "deliverables",
+        summary: "bakery website",
+        deliverable_candidate: "bakery website",
+        start: 20,
+        end: 34,
+        verification_method: "exact",
+        similarity: 1,
+        needs_human_check: false,
+      },
+    ],
+    unclearItems: [
+      {
+        id: "unclear-1",
+        decision_id: "D2",
+        source_quote: "a few pages",
+        source_id: "A",
+        domain: "deliverables",
+        summary: 'Quantity: "a few pages"',
+        ambiguity_reason: "Unquantified scope",
+        start: 36,
+        end: 47,
+        verification_method: "exact",
+        similarity: 1,
+        needs_human_check: false,
+      },
+      {
+        id: "unclear-2",
+        decision_id: "F2",
+        source_quote: "Stripe if possible",
+        source_id: "A",
+        domain: "features",
+        summary: 'Integrations: "Stripe if possible"',
+        ambiguity_reason: "Hedged",
+        start: 50,
+        end: 68,
+        verification_method: "exact",
+        similarity: 1,
+        needs_human_check: false,
+      },
+    ],
+  });
+
+  // Unclear in deliverables beats Confirmed -> deliverables status must be Unclear.
+  assert.equal(assembled.editable_brief.budget.status, "Confirmed");
+  assert.equal(assembled.editable_brief.deliverables.status, "Unclear");
+  assert.equal(assembled.editable_brief.deliverables.value, UNRESOLVED_FALLBACK);
+  assert.equal(assembled.editable_brief.timeline.status, "Missing");
+
+  // Checklist contains confirmed deliverable and (TBC)-prefixed unclear deliverable/feature.
+  assert.ok(
+    assembled.deliverables_checklist.some(
+      (item) => item.title === "bakery website" && item.status === "confirmed",
+    ),
+  );
+  assert.ok(
+    assembled.deliverables_checklist.some(
+      (item) =>
+        item.title === "(TBC) Stripe if possible" && item.status === "unclear",
+    ),
+  );
+
+  const sampleQuestions = [
+    {
+      id: "q-1",
+      priority: "P1" as const,
+      domain: "deliverables" as const,
+      question: "How many pages?",
+      rationale: "Size",
+    },
+    {
+      id: "q-2",
+      priority: "P1" as const,
+      domain: "timeline" as const,
+      question: "What date?",
+      rationale: "Deadline",
+    },
+  ];
+
+  const readiness = computeReadinessSummary(
+    assembled.editable_brief,
+    sampleQuestions,
+  );
+  assert.equal(readiness.text, "1 of 8 domains confirmed. 2 P1 questions open.");
+
+  const md = formatBriefAsMarkdown(
+    assembled.editable_brief,
+    assembled.deliverables_checklist,
+    sampleQuestions,
+  );
+  assert.ok(md.includes(BRIEF_HEADER_DISCLAIMER));
+  assert.ok(md.includes("1 of 8 domains confirmed. 2 P1 questions open."));
+  assert.ok(md.includes('- Budget & Payment: "$4,500" [A:10–16]'));
+  assert.ok(md.includes('**To be confirmed** (client said "a few pages"'));
+  assert.ok(md.includes("- [ ] (TBC) Stripe if possible"));
+
+  const plain = formatBriefAsPlainText(
+    assembled.editable_brief,
+    assembled.deliverables_checklist,
+    sampleQuestions,
+  );
+  assert.ok(plain.includes(BRIEF_HEADER_DISCLAIMER));
+  assert.ok(plain.includes("[ ] (TBC) Stripe if possible"));
+});
+
+test("23. T4: User edits and User-added promotions persist across audit sync with original_value intact", () => {
+  const initial = assembleBriefFromAudit({
+    confirmedItems: [
+      {
+        id: "conf-1",
+        decision_id: "B1",
+        source_quote: "$4,500",
+        source_id: "A",
+        domain: "budget",
+        summary: "$4,500",
+        deliverable_candidate: null,
+        start: 0,
+        end: 6,
+        verification_method: "exact",
+        similarity: 1,
+        needs_human_check: false,
+      },
+    ],
+    unclearItems: [],
+  });
+
+  const editedBrief = {
+    ...initial.editable_brief,
+    timeline: {
+      ...initial.editable_brief.timeline,
+      status: "Confirmed" as const,
+      value: "Confirmed by client on call: June 30, 2027",
+      original_value: UNRESOLVED_FALLBACK,
+      user_added: true,
+    },
+  };
+
+  const synced = syncBriefAfterAuditChange({
+    previousBrief: editedBrief,
+    manuallyEditedDomains: new Set(["timeline"]),
+    userAddedDomains: new Set(["timeline"]),
+    confirmedItems: [
+      {
+        id: "conf-1",
+        decision_id: "B1",
+        source_quote: "$4,500",
+        source_id: "A",
+        domain: "budget",
+        summary: "$4,500",
+        deliverable_candidate: null,
+        start: 0,
+        end: 6,
+        verification_method: "exact",
+        similarity: 1,
+        needs_human_check: false,
+      },
+    ],
+    unclearItems: [],
+  });
+
+  assert.equal(synced.editable_brief.timeline.status, "Confirmed");
+  assert.equal(synced.editable_brief.timeline.user_added, true);
+  assert.equal(
+    synced.editable_brief.timeline.value,
+    "Confirmed by client on call: June 30, 2027",
+  );
+  assert.equal(synced.editable_brief.timeline.original_value, UNRESOLVED_FALLBACK);
+
+  const md = formatBriefAsMarkdown(
+    synced.editable_brief,
+    synced.deliverables_checklist,
+    [],
+  );
+  assert.ok(md.includes("(User-added)"));
+});
+
+test("24. T5 TrustStrip summary and ModeBanner copy formatting", () => {
+  const withDiscarded = formatTrustStripSummary({
+    stats: { verified: 7, discarded: 2, exact: 5, normalized: 2, fuzzy: 0 },
+    readiness: {
+      confirmedDomains: 4,
+      totalDomains: 8,
+      openP1Questions: 3,
+      text: "4 of 8 domains confirmed. 3 P1 questions open.",
+    },
+  });
+  assert.equal(
+    withDiscarded.summaryLine,
+    "7 of 9 quotes verified · 2 discarded · 4/8 domains confirmed · 3 P1 questions open",
+  );
+  assert.equal(
+    withDiscarded.discardedNotice,
+    "2 AI suggestions were removed because they could not be found in your text.",
+  );
+
+  const singularDiscarded = formatTrustStripSummary({
+    stats: { verified: 3, discarded: 1, exact: 3, normalized: 0, fuzzy: 0 },
+    readiness: {
+      confirmedDomains: 2,
+      totalDomains: 8,
+      openP1Questions: 5,
+      text: "2 of 8 domains confirmed. 5 P1 questions open.",
+    },
+  });
+  assert.equal(
+    singularDiscarded.discardedNotice,
+    "1 AI suggestion was removed because it could not be found in your text.",
+  );
+
+  const noneDiscarded = formatTrustStripSummary({
+    stats: { verified: 6, discarded: 0, exact: 6, normalized: 0, fuzzy: 0 },
+    readiness: {
+      confirmedDomains: 5,
+      totalDomains: 8,
+      openP1Questions: 1,
+      text: "5 of 8 domains confirmed. 1 P1 question open.",
+    },
+  });
+  assert.equal(noneDiscarded.discardedNotice, null);
+
+  assert.equal(
+    getModeBannerInfo({
+      provider: "offline-fallback",
+      model: "deterministic",
+      latency_ms: 4,
+      downgraded_count: 0,
+      stripped_unicode_tags: 0,
+      escaped_delimiters: 0,
+      warnings: [],
+    })?.message,
+    "Offline mode: AI quota reached. Results are simpler but still verified.",
+  );
+  assert.ok(
+    getModeBannerInfo({
+      provider: "groq",
+      model: "llama-3.3-70b-versatile",
+      latency_ms: 120,
+      downgraded_count: 0,
+      stripped_unicode_tags: 0,
+      escaped_delimiters: 0,
+      warnings: [],
+    })?.message.includes("Failover mode"),
+  );
+  assert.equal(
+    getModeBannerInfo({
+      provider: "gemini",
+      model: "gemini-2.5-flash",
+      latency_ms: 100,
+      downgraded_count: 0,
+      stripped_unicode_tags: 0,
+      escaped_delimiters: 0,
+      warnings: [],
+    }),
+    null,
+  );
+});
+
+test("25. T5 Source highlight aria-label and Questions include/exclude filtering", () => {
+  const ariaLabel = buildHighlightAriaLabel(
+    {
+      id: "conf-1",
+      start: 0,
+      end: 14,
+      status: "Confirmed",
+      domainLabel: "Deliverables",
+      summary: "5-page website",
+    },
+    "5-page website",
+  );
+  assert.equal(ariaLabel, "Confirmed: Deliverables, quote: 5-page website");
+
+  const questions = [
+    {
+      id: "q-p1-a",
+      priority: "P1" as const,
+      domain: "budget" as const,
+      question: "What is the approved budget range?",
+      rationale: "Needed before quoting.",
+    },
+    {
+      id: "q-p1-b",
+      priority: "P1" as const,
+      domain: "timeline" as const,
+      question: "What calendar launch date do you need?",
+      rationale: "Needed before scheduling.",
+    },
+    {
+      id: "q-p2-c",
+      priority: "P2" as const,
+      domain: "content" as const,
+      question: "Who provides brand copy?",
+      rationale: "Clarifies content responsibility.",
+    },
+  ];
+
+  const included = filterIncludedQuestions(questions, new Set(["q-p1-b"]));
+  assert.deepEqual(
+    included.map((q) => q.id),
+    ["q-p1-a", "q-p2-c"],
+  );
+
+  const formatted = formatQuestionsForCopy(included, "markdown");
+  assert.ok(formatted.includes("What is the approved budget range?"));
+  assert.ok(!formatted.includes("What calendar launch date do you need?"));
+  assert.ok(formatted.includes("Who provides brand copy?"));
+});
+
+test("26. T5 Design System v2 flat UI check: zero gradients, shadows, backdrop-blur, spin, or sub-12px fonts", () => {
+  const targetDirs = [
+    path.resolve("src/components"),
+    path.resolve("src/app"),
+  ];
+  const files: string[] = [];
+  function collectFiles(dir: string) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        collectFiles(fullPath);
+      } else if (/\.(tsx?|css)$/.test(entry.name)) {
+        files.push(fullPath);
+      }
+    }
+  }
+  targetDirs.forEach(collectFiles);
+  assert.ok(files.length >= 8, "Expected UI component and app files");
+
+  const forbidden =
+    /bg-gradient-|linear-gradient|radial-gradient|\bshadow-|box-shadow\s*:|backdrop-blur|animate-spin|text-\[10px\]|text-\[11px\]/;
+  const violations: string[] = [];
+  for (const file of files) {
+    const content = fs.readFileSync(file, "utf8");
+    const match = forbidden.exec(content);
+    if (match) {
+      violations.push(`${path.relative(process.cwd(), file)}: ${match[0]}`);
+    }
+  }
+  assert.deepEqual(violations, []);
+});
+
+test("27. T6 Rate limiter hashes IPs and falls back to in-memory with startup warning when Upstash env vars are missing", async () => {
+  const hashA = hashClientIp("203.0.113.5", "unit-salt");
+  const hashB = hashClientIp("203.0.113.5", "unit-salt");
+  const hashC = hashClientIp("203.0.113.6", "unit-salt");
+  assert.equal(hashA, hashB);
+  assert.notEqual(hashA, hashC);
+  assert.equal(hashA.length, 64);
+  assert.ok(!hashA.includes("203.0.113.5"));
+
+  const memLimiter = new InMemoryRateLimiter({
+    maxRequests: 2,
+    windowMs: 60_000,
+    hashSalt: "unit-salt",
+  });
+  memLimiter.check("203.0.113.5");
+  const storedKeys = memLimiter.getStoredBucketKeys();
+  assert.equal(storedKeys.length, 1);
+  assert.equal(storedKeys[0], hashA);
+  assert.ok(!storedKeys[0].includes("203.0.113.5"));
+
+  resetStartupRateLimitWarningForTests();
+  const warnings: string[] = [];
+  const limiter = createRateLimiter({
+    env: {},
+    maxRequests: 2,
+    windowMs: 10_000,
+    warn: (msg) => warnings.push(msg),
+  });
+  assert.equal(limiter.backend, "in-memory");
+  assert.equal(warnings.length, 1);
+  assert.ok(warnings[0].includes("in-memory"));
+
+  const first = await limiter.check("198.51.100.1");
+  const second = await limiter.check("198.51.100.1");
+  const third = await limiter.check("198.51.100.1");
+  assert.equal(first.allowed, true);
+  assert.equal(second.allowed, true);
+  assert.equal(third.allowed, false);
+  assert.equal(third.backend, "in-memory");
+});
+
+test("28. T6 Upstash Redis REST rate limiter hashes IP keys and fails open to in-memory on transient error", async () => {
+  const capturedBodies: string[] = [];
+  let shouldFailFetch = false;
+  const warnings: string[] = [];
+
+  const limiter = createRateLimiter({
+    env: {
+      UPSTASH_REDIS_REST_URL: "https://mock-upstash.local",
+      UPSTASH_REDIS_REST_TOKEN: "secret-upstash-token",
+      RATE_LIMIT_HASH_SALT: "salt-28",
+    },
+    maxRequests: 5,
+    windowMs: 60_000,
+    now: () => 10_000,
+    warn: (msg) => warnings.push(msg),
+    fetchImpl: async (_input, init) => {
+      const bodyStr = String(init?.body ?? "");
+      capturedBodies.push(bodyStr);
+      if (shouldFailFetch) {
+        return new Response("Internal Error", { status: 500 });
+      }
+      if (capturedBodies.length === 1) {
+        return new Response(JSON.stringify({ result: [1, 4, 0] }), {
+          status: 200,
+        });
+      }
+      return new Response(JSON.stringify({ result: [0, 0, 29] }), {
+        status: 200,
+      });
+    },
+  });
+
+  assert.equal(limiter.backend, "upstash-redis");
+  const rawIp = "198.51.100.77";
+  const expectedHash = hashClientIp(rawIp, "salt-28");
+
+  const allowed = await limiter.check(rawIp);
+  assert.equal(allowed.allowed, true);
+  assert.equal(allowed.remaining, 4);
+  assert.equal(allowed.backend, "upstash-redis");
+
+  assert.ok(capturedBodies[0].includes(`briefready:rl:${expectedHash}`));
+  assert.ok(!capturedBodies[0].includes(rawIp));
+
+  const blocked = await limiter.check(rawIp);
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.retryAfterSeconds, 29);
+  assert.equal(blocked.backend, "upstash-redis");
+
+  // Simulate Upstash outage -> fail open to InMemoryRateLimiter without leaking raw IP.
+  shouldFailFetch = true;
+  const fallbackDecision = await limiter.check(rawIp);
+  assert.equal(fallbackDecision.allowed, true);
+  assert.equal(fallbackDecision.backend, "in-memory");
+  assert.equal(warnings.length, 1);
+  assert.ok(!warnings[0].includes(rawIp));
+});
+
+test("29. T6 Per-provider circuit breaker opens after 3 failures for 60s and retries once on transient error", async () => {
+  let fakeNow = 1_000_000;
+  const breaker = new ProviderCircuitBreaker({
+    failureThreshold: 3,
+    cooldownMs: 60_000,
+    now: () => fakeNow,
+  });
+
+  const hygiene = sanitizeClientRequest("Need a 5-page marketing website by June 2027.");
+  const smells = scanRequirementsSmells(hygiene.displayText);
+
+  let geminiCalls = 0;
+  let groqCalls = 0;
+
+  const groqValidResponse = JSON.stringify({
+    decisions: [
+      {
+        id: "D1",
+        settled: true,
+        quote: "marketing website",
+        vague: false,
+        hedged: false,
+        conflict_quotes: [],
+      },
+    ],
+    extra_items: [],
+  });
+
+  // 3 failing Gemini request cycles (each retries once -> 2 calls per cycle = 6 total) -> opens circuit.
+  for (let i = 0; i < 3; i += 1) {
+    const outcome = await extractBriefSignals(
+      {
+        wrappedPrompt: hygiene.wrappedPrompt,
+        displayText: hygiene.displayText,
+        smells,
+      },
+      {
+        circuitBreaker: breaker,
+        retryDelayMs: 0,
+        geminiClient: {
+          async generateJson() {
+            geminiCalls += 1;
+            throw new Error("503 Service Unavailable");
+          },
+        },
+        groqClient: {
+          async generateJson() {
+            groqCalls += 1;
+            return groqValidResponse;
+          },
+        },
+      },
+    );
+    assert.equal(outcome.provider, "groq");
+  }
+
+  assert.equal(geminiCalls, 6);
+  assert.equal(groqCalls, 3);
+  assert.equal(breaker.getStatus("gemini").state, "open");
+
+  // 4th request at +10s skips Gemini completely (geminiCalls stays 6).
+  fakeNow += 10_000;
+  const skippedOutcome = await extractBriefSignals(
+    {
+      wrappedPrompt: hygiene.wrappedPrompt,
+      displayText: hygiene.displayText,
+      smells,
+    },
+    {
+      circuitBreaker: breaker,
+      retryDelayMs: 0,
+      geminiClient: {
+        async generateJson() {
+          geminiCalls += 1;
+          return groqValidResponse;
+        },
+      },
+      groqClient: {
+        async generateJson() {
+          groqCalls += 1;
+          return groqValidResponse;
+        },
+      },
+    },
+  );
+  assert.equal(geminiCalls, 6);
+  assert.equal(groqCalls, 4);
+  assert.equal(skippedOutcome.provider, "groq");
+  assert.ok(
+    skippedOutcome.warnings.some((w) => w.includes("circuit breaker is open")),
+  );
+
+  // After 60s cooldown, Gemini recovers via single transient retry -> circuit closes.
+  fakeNow += 55_000;
+  assert.equal(breaker.getStatus("gemini").state, "half_open");
+  let probeAttempts = 0;
+  const recoveredOutcome = await extractBriefSignals(
+    {
+      wrappedPrompt: hygiene.wrappedPrompt,
+      displayText: hygiene.displayText,
+      smells,
+    },
+    {
+      circuitBreaker: breaker,
+      retryDelayMs: 0,
+      geminiClient: {
+        async generateJson() {
+          probeAttempts += 1;
+          if (probeAttempts === 1) {
+            throw new Error("429 Transient rate limit");
+          }
+          return groqValidResponse;
+        },
+      },
+      groqApiKey: "",
+    },
+  );
+  assert.equal(probeAttempts, 2);
+  assert.equal(recoveredOutcome.provider, "gemini");
+  assert.equal(breaker.getStatus("gemini").state, "closed");
+});
+
+test("30. T6 buildHealthStatus reports {ok, providers:{gemini,groq}, mode} with zero secrets", () => {
+  const breaker = new ProviderCircuitBreaker({
+    failureThreshold: 3,
+    cooldownMs: 60_000,
+    now: () => 50_000,
+  });
+
+  const offlineHealth = buildHealthStatus({
+    env: {},
+    circuitBreaker: breaker,
+  });
+  assert.equal(offlineHealth.ok, true);
+  assert.equal(offlineHealth.mode, "offline-fallback");
+  assert.equal(offlineHealth.providers.gemini.configured, false);
+  assert.equal(offlineHealth.providers.groq.configured, false);
+  assert.equal(offlineHealth.rate_limit.backend, "in-memory");
+
+  const secretGemini = "AIzaSy-secret-gemini-value";
+  const secretGroq = "gsk_secret-groq-value";
+  const secretUpstashToken = "AXYZ-secret-redis-token";
+
+  const healthyEnv = {
+    GEMINI_API_KEY: secretGemini,
+    GROQ_API_KEY: secretGroq,
+    UPSTASH_REDIS_REST_URL: "https://my-redis.upstash.io",
+    UPSTASH_REDIS_REST_TOKEN: secretUpstashToken,
+  };
+
+  const liveHealth = buildHealthStatus({
+    env: healthyEnv,
+    circuitBreaker: breaker,
+  });
+  assert.equal(liveHealth.ok, true);
+  assert.equal(liveHealth.mode, "gemini");
+  assert.equal(liveHealth.providers.gemini.available, true);
+  assert.equal(liveHealth.providers.groq.available, true);
+  assert.equal(liveHealth.rate_limit.backend, "upstash-redis");
+
+  const serialized = JSON.stringify(liveHealth);
+  assert.ok(!serialized.includes(secretGemini));
+  assert.ok(!serialized.includes(secretGroq));
+  assert.ok(!serialized.includes(secretUpstashToken));
+  assert.ok(!serialized.includes("my-redis.upstash.io"));
+
+  // Open Gemini breaker -> mode switches cleanly to groq.
+  breaker.recordFailure("gemini");
+  breaker.recordFailure("gemini");
+  breaker.recordFailure("gemini");
+  const failoverHealth = buildHealthStatus({
+    env: healthyEnv,
+    circuitBreaker: breaker,
+  });
+  assert.equal(failoverHealth.mode, "groq");
+  assert.equal(failoverHealth.providers.gemini.circuit, "open");
+  assert.equal(failoverHealth.providers.gemini.available, false);
+  assert.equal(failoverHealth.providers.gemini.cooldown_remaining_seconds, 60);
+
+  // Open Groq breaker too -> mode switches to offline-fallback while ok remains true.
+  breaker.recordFailure("groq");
+  breaker.recordFailure("groq");
+  breaker.recordFailure("groq");
+  const degradedHealth = buildHealthStatus({
+    env: healthyEnv,
+    circuitBreaker: breaker,
+  });
+  assert.equal(degradedHealth.ok, true);
+  assert.equal(degradedHealth.mode, "offline-fallback");
 });

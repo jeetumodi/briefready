@@ -8,6 +8,7 @@ import {
   type MissingDecision,
   type PrioritizedQuestion,
   type VerificationMethod,
+  type VerificationStats,
   type VerifiedAnalysisResult,
   type VerifiedConfirmedItem,
   type VerifiedUnclearItem,
@@ -128,13 +129,41 @@ export interface UiMissingDecision extends MissingDecision {
   verifiedSpan?: VerifiedSpanMemory;
 }
 
+export const BRIEF_HEADER_DISCLAIMER =
+  "Draft: contains only client-stated details. Unconfirmed items are marked To be confirmed.";
+
+export interface ReadinessSummary {
+  confirmedDomains: number;
+  totalDomains: number;
+  openP1Questions: number;
+  text: string;
+}
+
+export function computeReadinessSummary(
+  brief: EditableBrief,
+  questions: PrioritizedQuestion[],
+): ReadinessSummary {
+  const confirmedDomains = BRIEF_DOMAINS.filter(
+    (meta) => brief[meta.key].status === "Confirmed",
+  ).length;
+  const totalDomains = BRIEF_DOMAINS.length;
+  const openP1Questions = questions.filter((q) => q.priority === "P1").length;
+  return {
+    confirmedDomains,
+    totalDomains,
+    openP1Questions,
+    text: `${confirmedDomains} of ${totalDomains} domains confirmed. ${openP1Questions} P1 question${openP1Questions === 1 ? "" : "s"} open.`,
+  };
+}
+
 /**
  * Recomputes editable_brief and deliverables_checklist after an inline audit
- * reclassification while preserving any user's manual edits on unaffected domains.
+ * reclassification while preserving any user's manual edits and user-added promotions.
  */
 export function syncBriefAfterAuditChange(params: {
   previousBrief: EditableBrief;
   manuallyEditedDomains: Set<BriefDomainKey>;
+  userAddedDomains?: Set<BriefDomainKey>;
   confirmedItems: VerifiedConfirmedItem[];
   unclearItems: VerifiedUnclearItem[];
 }): {
@@ -149,10 +178,24 @@ export function syncBriefAfterAuditChange(params: {
   const mergedBrief = { ...assembled.editable_brief };
   for (const domainMeta of BRIEF_DOMAINS) {
     const key = domainMeta.key;
-    if (params.manuallyEditedDomains.has(key)) {
+    const prev = params.previousBrief[key];
+    const next = assembled.editable_brief[key];
+    const isManual = params.manuallyEditedDomains.has(key);
+    const isUserAdded =
+      Boolean(params.userAddedDomains?.has(key)) || Boolean(prev.user_added);
+
+    if (isManual) {
       mergedBrief[key] = {
-        ...assembled.editable_brief[key],
-        value: params.previousBrief[key].value,
+        ...next,
+        status: isUserAdded ? "Confirmed" : next.status,
+        value: prev.value,
+        original_value: prev.original_value ?? next.original_value,
+        user_added: isUserAdded,
+      };
+    } else if (isUserAdded && next.status === "Confirmed") {
+      mergedBrief[key] = {
+        ...next,
+        user_added: true,
       };
     }
   }
@@ -179,9 +222,14 @@ export interface UiDeliverableChecklistItem extends DeliverableChecklistItem {
 export function formatBriefAsMarkdown(
   brief: EditableBrief,
   checklist: UiDeliverableChecklistItem[],
+  questions: PrioritizedQuestion[] = [],
 ): string {
+  const readiness = computeReadinessSummary(brief, questions);
   const lines: string[] = [
     "# Project Brief (Evidence-Grounded)",
+    "",
+    `> ${BRIEF_HEADER_DISCLAIMER}`,
+    `> ${readiness.text}`,
     "",
     "## Scope & Domain Summary",
     "",
@@ -189,14 +237,46 @@ export function formatBriefAsMarkdown(
 
   for (const meta of BRIEF_DOMAINS) {
     const entry = brief[meta.key];
-    lines.push(`### ${meta.label} [${entry.status}]`);
-    lines.push(entry.value || UNRESOLVED_FALLBACK);
-    if (entry.evidence_quotes.length > 0) {
-      lines.push(
-        `> Evidence: ${entry.evidence_quotes
-          .map((q) => `"${q.quote}" [${q.start}:${q.end}]`)
-          .join("; ")}`,
-      );
+    const userTag = entry.user_added ? " (User-added)" : "";
+    lines.push(`### ${meta.label} [${entry.status}]${userTag}`);
+
+    if (entry.status === "Confirmed") {
+      const isEdited =
+        entry.original_value !== undefined &&
+        entry.value !== entry.original_value;
+      if (entry.user_added) {
+        lines.push(`- ${meta.label}: ${entry.value || UNRESOLVED_FALLBACK} *(User-added)*`);
+      } else if (isEdited) {
+        lines.push(`- ${meta.label}: ${entry.value || UNRESOLVED_FALLBACK}`);
+        if (entry.evidence_quotes.length > 0) {
+          lines.push(
+            `> Evidence: ${entry.evidence_quotes
+              .map((q) => `"${q.quote}" [${q.source_id ?? "A"}:${q.start}–${q.end}]`)
+              .join("; ")}`,
+          );
+        }
+      } else if (entry.evidence_quotes.length > 0) {
+        for (const q of entry.evidence_quotes) {
+          lines.push(
+            `- ${meta.label}: "${q.quote}" [${q.source_id ?? "A"}:${q.start}–${q.end}]`,
+          );
+        }
+      } else {
+        lines.push(`- ${meta.label}: ${entry.value || UNRESOLVED_FALLBACK}`);
+      }
+    } else if (entry.status === "Unclear") {
+      if (entry.evidence_quotes.length > 0) {
+        const quoted = entry.evidence_quotes
+          .map((q) => `"${q.quote}"`)
+          .join("; ");
+        lines.push(
+          `- ${meta.label}: **${UNRESOLVED_FALLBACK}** (client said ${quoted})`,
+        );
+      } else {
+        lines.push(`- ${meta.label}: **${UNRESOLVED_FALLBACK}**`);
+      }
+    } else {
+      lines.push(`- ${meta.label}: **${UNRESOLVED_FALLBACK}**`);
     }
     lines.push("");
   }
@@ -208,10 +288,16 @@ export function formatBriefAsMarkdown(
   } else {
     for (const item of checklist) {
       const check = item.done ? "x" : " ";
+      const isUnclear =
+        item.status === "unclear" || item.title.startsWith("(TBC) ");
+      const displayTitle =
+        isUnclear && !item.title.startsWith("(TBC) ")
+          ? `(TBC) ${item.title}`
+          : item.title;
       const evidence = item.manual
         ? " — added during review"
-        : ` — verified: "${item.source_quote}"`;
-      lines.push(`- [${check}] ${item.title}${evidence}`);
+        : ` — [${item.source_id ?? "A"}:${item.start}–${item.end}]`;
+      lines.push(`- [${check}] ${displayTitle}${evidence}`);
     }
   }
 
@@ -221,13 +307,46 @@ export function formatBriefAsMarkdown(
 export function formatBriefAsPlainText(
   brief: EditableBrief,
   checklist: UiDeliverableChecklistItem[],
+  questions: PrioritizedQuestion[] = [],
 ): string {
-  const lines: string[] = ["PROJECT BRIEF (EVIDENCE-GROUNDED)", ""];
+  const readiness = computeReadinessSummary(brief, questions);
+  const lines: string[] = [
+    "PROJECT BRIEF (EVIDENCE-GROUNDED)",
+    BRIEF_HEADER_DISCLAIMER,
+    readiness.text,
+    "",
+  ];
 
   for (const meta of BRIEF_DOMAINS) {
     const entry = brief[meta.key];
-    lines.push(`${meta.label.toUpperCase()} (${entry.status})`);
-    lines.push(entry.value || UNRESOLVED_FALLBACK);
+    const userTag = entry.user_added ? " [User-added]" : "";
+    lines.push(`${meta.label.toUpperCase()} (${entry.status})${userTag}`);
+
+    if (entry.status === "Confirmed") {
+      if (entry.user_added) {
+        lines.push(`${entry.value || UNRESOLVED_FALLBACK} [User-added]`);
+      } else if (
+        entry.original_value === undefined ||
+        entry.value === entry.original_value
+      ) {
+        if (entry.evidence_quotes.length > 0) {
+          for (const q of entry.evidence_quotes) {
+            lines.push(
+              `- ${meta.label}: "${q.quote}" [${q.source_id ?? "A"}:${q.start}–${q.end}]`,
+            );
+          }
+        } else {
+          lines.push(entry.value || UNRESOLVED_FALLBACK);
+        }
+      } else {
+        lines.push(entry.value || UNRESOLVED_FALLBACK);
+      }
+    } else if (entry.status === "Unclear" && entry.evidence_quotes.length > 0) {
+      const quoted = entry.evidence_quotes.map((q) => `"${q.quote}"`).join("; ");
+      lines.push(`${UNRESOLVED_FALLBACK} (client said ${quoted})`);
+    } else {
+      lines.push(UNRESOLVED_FALLBACK);
+    }
     lines.push("");
   }
 
@@ -236,11 +355,68 @@ export function formatBriefAsPlainText(
     lines.push(`[ ] ${UNRESOLVED_FALLBACK} (no deliverables confirmed yet)`);
   } else {
     for (const item of checklist) {
-      lines.push(`[${item.done ? "x" : " "}] ${item.title}`);
+      const isUnclear =
+        item.status === "unclear" || item.title.startsWith("(TBC) ");
+      const displayTitle =
+        isUnclear && !item.title.startsWith("(TBC) ")
+          ? `(TBC) ${item.title}`
+          : item.title;
+      lines.push(`[${item.done ? "x" : " "}] ${displayTitle}`);
     }
   }
 
   return lines.join("\n").trim();
+}
+
+export function buildHighlightAriaLabel(
+  span: SourceHighlightSpan,
+  quoteText: string,
+): string {
+  return `${span.status}: ${span.domainLabel}, quote: ${quoteText}`;
+}
+
+export function formatTrustStripSummary(params: {
+  stats: VerificationStats;
+  readiness: ReadinessSummary;
+}): {
+  summaryLine: string;
+  discardedNotice: string | null;
+} {
+  const totalChecked = params.stats.verified + params.stats.discarded;
+  const summaryLine = `${params.stats.verified} of ${totalChecked} quotes verified · ${params.stats.discarded} discarded · ${params.readiness.confirmedDomains}/${params.readiness.totalDomains} domains confirmed · ${params.readiness.openP1Questions} P1 questions open`;
+  const discardedNotice =
+    params.stats.discarded > 0
+      ? `${params.stats.discarded} AI suggestion${params.stats.discarded === 1 ? " was" : "s were"} removed because ${params.stats.discarded === 1 ? "it" : "they"} could not be found in your text.`
+      : null;
+
+  return { summaryLine, discardedNotice };
+}
+
+export function getModeBannerInfo(
+  meta: VerifiedAnalysisResult["meta"],
+): { label: string; message: string } | null {
+  if (meta.provider === "offline-fallback") {
+    return {
+      label: "Offline mode",
+      message:
+        "Offline mode: AI quota reached. Results are simpler but still verified.",
+    };
+  }
+  if (meta.provider === "groq") {
+    return {
+      label: "Failover mode",
+      message: `Failover mode: primary Gemini unavailable — using Groq (${meta.model}). Quotes remain verified.`,
+    };
+  }
+  return null;
+}
+
+export function filterIncludedQuestions(
+  questions: PrioritizedQuestion[],
+  excludedIds: Set<string>,
+): PrioritizedQuestion[] {
+  if (excludedIds.size === 0) return questions;
+  return questions.filter((q) => !excludedIds.has(q.id));
 }
 
 export type QuestionCopyFormat = "email" | "chat" | "markdown";

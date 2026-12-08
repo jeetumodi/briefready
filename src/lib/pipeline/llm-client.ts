@@ -6,6 +6,10 @@ import {
   type DecisionId,
 } from "./catalog.ts";
 import {
+  ProviderCircuitBreaker,
+  defaultCircuitBreaker,
+} from "./circuit-breaker.ts";
+import {
   BRIEF_DOMAINS,
   BRIEF_DOMAIN_MAP,
   LlmExtractionSchema,
@@ -47,6 +51,8 @@ export interface LlmExtractionOptions {
   geminiClient?: GeminiClientLike;
   groqClient?: GroqClientLike;
   timeoutMs?: number;
+  retryDelayMs?: number;
+  circuitBreaker?: ProviderCircuitBreaker | false;
 }
 
 export interface LlmExtractionOutcome {
@@ -59,6 +65,7 @@ export interface LlmExtractionOutcome {
 const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
 const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
 const DEFAULT_TIMEOUT_MS = 20_000;
+const DEFAULT_RETRY_DELAY_MS = 500;
 
 const DEFAULT_DOMAIN_QUESTIONS: Record<
   BriefDomainKey,
@@ -297,6 +304,7 @@ export function normalizeLlmExtraction(rawJsonText: string): LlmExtraction {
     id: d.id,
     settled: d.settled,
     quote: d.settled ? d.quote : null,
+    ...(d.source_id ? { source_id: d.source_id } : {}),
     vague: d.vague,
     hedged: d.hedged,
     conflict_quotes: d.conflict_quotes.filter((q) => q.trim().length > 0),
@@ -538,13 +546,50 @@ function formatProviderError(err: unknown): string {
   return String(err);
 }
 
+function isNonRetryableAuthError(err: unknown): boolean {
+  const message = formatProviderError(err).toLowerCase();
+  return (
+    message.includes("401") ||
+    message.includes("403") ||
+    message.includes("api_key_invalid") ||
+    message.includes("invalid api key")
+  );
+}
+
+function waitMs(delayMs: number): Promise<void> {
+  if (delayMs <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, delayMs));
+}
+
+async function invokeWithSingleRetry(
+  invokeModel: (prompt: string) => Promise<string>,
+  prompt: string,
+  retryDelayMs: number,
+): Promise<string> {
+  try {
+    return await invokeModel(prompt);
+  } catch (firstError) {
+    if (isNonRetryableAuthError(firstError)) {
+      throw firstError;
+    }
+    // 1 exponential-backoff retry (baseDelay * 2^0) for transient network/429/timeout failures.
+    await waitMs(retryDelayMs);
+    return invokeModel(prompt);
+  }
+}
+
 async function runWithSingleJsonRepair(params: {
   providerLabel: string;
   userPrompt: string;
   warnings: string[];
+  retryDelayMs: number;
   invokeModel: (prompt: string) => Promise<string>;
 }): Promise<LlmExtraction> {
-  const rawText = await params.invokeModel(params.userPrompt);
+  const rawText = await invokeWithSingleRetry(
+    params.invokeModel,
+    params.userPrompt,
+    params.retryDelayMs,
+  );
   try {
     return normalizeLlmExtraction(rawText);
   } catch (parseError) {
@@ -554,7 +599,11 @@ async function runWithSingleJsonRepair(params: {
       invalidOutput: rawText,
       validationError,
     });
-    const repairedText = await params.invokeModel(repairPrompt);
+    const repairedText = await invokeWithSingleRetry(
+      params.invokeModel,
+      repairPrompt,
+      params.retryDelayMs,
+    );
     const repaired = normalizeLlmExtraction(repairedText);
     params.warnings.push(
       `${params.providerLabel} returned invalid JSON on initial attempt; succeeded after 1 repair attempt.`,
@@ -565,9 +614,10 @@ async function runWithSingleJsonRepair(params: {
 
 /**
  * Layer 3 Structured LLM Extractor:
- * 1. Primary: Google Gemini (gemini-2.5-flash, temperature=0, JSON schema, 20s timeout, 1 repair attempt)
- * 2. Failover: Groq (llama-3.3-70b-versatile, temperature=0, JSON object, 20s timeout, 1 repair attempt)
- * 3. Offline fallback: deterministic smell-scanner + catalog literal extractor
+ * 1. Primary: Google Gemini (gemini-2.5-flash, temperature=0, JSON schema, 20s timeout, 1 retry, 1 repair attempt)
+ * 2. Failover: Groq (llama-3.3-70b-versatile, temperature=0, JSON object, 20s timeout, 1 retry, 1 repair attempt)
+ * 3. Per-provider circuit breaker: skips provider for 60s after 3 consecutive failures
+ * 4. Offline fallback: deterministic smell-scanner + catalog literal extractor
  */
 export async function extractBriefSignals(
   params: {
@@ -578,6 +628,12 @@ export async function extractBriefSignals(
   options: LlmExtractionOptions = {},
 ): Promise<LlmExtractionOutcome> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
+  const breaker =
+    options.circuitBreaker === false
+      ? null
+      : (options.circuitBreaker ?? defaultCircuitBreaker);
+
   const geminiKey = (
     options.geminiApiKey ?? process.env.GEMINI_API_KEY ?? ""
   ).trim();
@@ -591,33 +647,47 @@ export async function extractBriefSignals(
   const warnings: string[] = [];
 
   if (options.geminiClient || geminiKey) {
-    try {
-      const client =
-        options.geminiClient ?? createDefaultGeminiClient(geminiKey);
-      const responseJsonSchema = buildGeminiExtractionJsonSchema();
-      const extraction = await runWithSingleJsonRepair({
-        providerLabel: "Primary Gemini",
-        userPrompt,
-        warnings,
-        invokeModel: (prompt) =>
-          client.generateJson({
-            model: geminiModel,
-            systemInstruction: SYSTEM_PROMPT,
-            userPrompt: prompt,
-            responseJsonSchema,
-            timeoutMs,
-          }),
-      });
-      return {
-        extraction,
-        provider: "gemini",
-        model: geminiModel,
-        warnings,
-      };
-    } catch (error) {
+    const geminiGate = breaker?.canRequest("gemini");
+    if (geminiGate && !geminiGate.allowed) {
       warnings.push(
-        `Primary Gemini extraction failed (${formatProviderError(error)}); attempting Groq fallback.`,
+        `Primary Gemini circuit breaker is open (skipping for ${geminiGate.status.openRemainingSeconds}s); attempting Groq fallback.`,
       );
+    } else {
+      try {
+        const client =
+          options.geminiClient ?? createDefaultGeminiClient(geminiKey);
+        const responseJsonSchema = buildGeminiExtractionJsonSchema();
+        const extraction = await runWithSingleJsonRepair({
+          providerLabel: "Primary Gemini",
+          userPrompt,
+          warnings,
+          retryDelayMs,
+          invokeModel: (prompt) =>
+            client.generateJson({
+              model: geminiModel,
+              systemInstruction: SYSTEM_PROMPT,
+              userPrompt: prompt,
+              responseJsonSchema,
+              timeoutMs,
+            }),
+        });
+        breaker?.recordSuccess("gemini");
+        return {
+          extraction,
+          provider: "gemini",
+          model: geminiModel,
+          warnings,
+        };
+      } catch (error) {
+        const breakerAfter = breaker?.recordFailure("gemini");
+        const circuitNote =
+          breakerAfter?.state === "open"
+            ? ` [circuit open for ${breakerAfter.openRemainingSeconds}s]`
+            : "";
+        warnings.push(
+          `Primary Gemini extraction failed (${formatProviderError(error)})${circuitNote}; attempting Groq fallback.`,
+        );
+      }
     }
   } else {
     warnings.push(
@@ -626,30 +696,44 @@ export async function extractBriefSignals(
   }
 
   if (options.groqClient || groqKey) {
-    try {
-      const client = options.groqClient ?? createDefaultGroqClient(groqKey);
-      const extraction = await runWithSingleJsonRepair({
-        providerLabel: "Groq fallback",
-        userPrompt,
-        warnings,
-        invokeModel: (prompt) =>
-          client.generateJson({
-            model: groqModel,
-            systemInstruction: SYSTEM_PROMPT,
-            userPrompt: prompt,
-            timeoutMs,
-          }),
-      });
-      return {
-        extraction,
-        provider: "groq",
-        model: groqModel,
-        warnings,
-      };
-    } catch (error) {
+    const groqGate = breaker?.canRequest("groq");
+    if (groqGate && !groqGate.allowed) {
       warnings.push(
-        `Groq fallback failed (${formatProviderError(error)}); using deterministic offline fallback.`,
+        `Groq circuit breaker is open (skipping for ${groqGate.status.openRemainingSeconds}s); using deterministic offline fallback.`,
       );
+    } else {
+      try {
+        const client = options.groqClient ?? createDefaultGroqClient(groqKey);
+        const extraction = await runWithSingleJsonRepair({
+          providerLabel: "Groq fallback",
+          userPrompt,
+          warnings,
+          retryDelayMs,
+          invokeModel: (prompt) =>
+            client.generateJson({
+              model: groqModel,
+              systemInstruction: SYSTEM_PROMPT,
+              userPrompt: prompt,
+              timeoutMs,
+            }),
+        });
+        breaker?.recordSuccess("groq");
+        return {
+          extraction,
+          provider: "groq",
+          model: groqModel,
+          warnings,
+        };
+      } catch (error) {
+        const breakerAfter = breaker?.recordFailure("groq");
+        const circuitNote =
+          breakerAfter?.state === "open"
+            ? ` [circuit open for ${breakerAfter.openRemainingSeconds}s]`
+            : "";
+        warnings.push(
+          `Groq fallback failed (${formatProviderError(error)})${circuitNote}; using deterministic offline fallback.`,
+        );
+      }
     }
   } else {
     warnings.push(

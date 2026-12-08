@@ -8,6 +8,29 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-canvas: #f8f9fa;
+  --color-surface: #ffffff;
+  --color-subtle: #f1f3f5;
+  --color-line: #d0d7de;
+  --color-line-strong: #6b7280;
+  --color-ink: #111827;
+  --color-ink-2: #4b5563;
+  --color-primary: #1d4ed8;
+  --color-primary-hover: #1e40af;
+  --color-ok-bg: #dcfce7;
+  --color-ok-border: #86efac;
+  --color-ok-text: #14532d;
+  --color-ok-line: #15803d;
+  --color-warn-bg: #fef3c7;
+  --color-warn-border: #fcd34d;
+  --color-warn-text: #78350f;
+  --color-warn-line: #b45309;
+  --color-miss-bg: #fee2e2;
+  --color-miss-border: #fca5a5;
+  --color-miss-text: #7f1d1d;
+  --color-info-bg: #eff6ff;
+  --color-info-border: #93c5fd;
+  --color-info-text: #1e3a8a;
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
 }
@@ -16,4 +39,20 @@ body {
   background-color: #f8f9fa;
   color: #111827;
   font-family: var(--font-sans);
+}
+
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid #111827;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

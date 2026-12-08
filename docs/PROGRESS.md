@@ -34,7 +34,7 @@
 
 ### Phase C: Optional Auth & Validation
 - [x] Supabase Auth (guest default, RLS history)
-- [x] Unit tests (13/13 passing via `npm test`)
+- [x] Unit tests (32/32 passing via `npm test`)
 - [ ] Deploy to Vercel Hobby (Free)
 - [ ] User feedback sessions (0/8 done)
 
@@ -42,11 +42,11 @@
 - [x] Improvement plan, pipeline spec, prompts, design system v2, test plan added to `/docs`
 - [x] Audit of current code vs spec (read-only)
 - [x] T1 Decision catalog + deterministic Missing logic
-- [ ] T2 Verifier hardening (normalized match, offset map, number check)
+- [x] T2 Verifier hardening (normalized match, offset map, number check)
 - [ ] T3 Ambiguity & Conflict Engine (I2)
-- [ ] T4 Template questions + brief assembler + readiness summary
-- [ ] T5 UI: Trust strip, mode banner, a11y tokens, responsive tabs
-- [ ] T6 Reliability: Upstash rate limit, circuit breaker, `/api/health`
+- [x] T4 Template questions + brief assembler + readiness summary
+- [x] T5 UI: Trust strip, mode banner, a11y tokens, responsive tabs
+- [x] T6 Reliability: Upstash rate limit, circuit breaker, `/api/health`
 - [ ] T7 Client-Reply Loop (I3)
 - [ ] T8 Benchmark + red-team scripts
 - [ ] T9 README, ARCHITECTURE, AI_DISCLOSURE, CONTRIBUTIONS
@@ -64,4 +64,8 @@
 | — | — | — | — | — |
 
 ## Changelog
+- 2026-12-08: Completed T6 (SHA-256 hashed client IPs in `rate-limit.ts` with zero-dependency Upstash Redis REST sliding window + one-time startup warning fallback to `InMemoryRateLimiter`, per-provider `ProviderCircuitBreaker` in `circuit-breaker.ts` skipping open providers for 60s after 3 failures + single exponential-backoff retry in `llm-client.ts`, `GET /api/health` returning `{ ok, providers: { gemini, groq }, mode, rate_limit }` with no secrets, metadata-only `/api/analyze` logging, and live `/api/health` header mode badge in `BriefReadyWorkspace`; 32/32 tests passing).
+- 2026-12-08: Completed T5 (flat Design System v2 UI updates per `03_DESIGN_SYSTEM.md`: `TrustStrip` with `"What does verified mean?"` toggle and discarded notice, `ModeBanner` for Offline/Groq failover modes, `globals.css` v2 tokens + `#111827` 2px focus ring + reduced-motion support, focusable highlighted evidence buttons with `aria-label`, dismissible session-stored Privacy Notice, hidden-characters warning, `AuditPanel` click-to-focus scroll, `QuestionsPanel` per-question Include checkboxes + `aria-live="polite"` copy toasts, `BriefReadyWorkspace` skip link + header Samples picker + `<1024px` 4-tab bar preserving `activeHighlightId`; zero pipeline changes; 28/28 tests passing).
+- 2026-12-08: Completed T4 (deterministic template-based questions per `02_LLM_PROMPTS.md` §3 with `>=3` domain merging and `P1<=6` / `total<=12` caps, optional `ENABLE_QUESTION_POLISH` hook off by default, §7 brief assembler with `[A:start–end]` source tags, Unclear `(client said "...")`, `(TBC)` checklist items, disclaimer + readiness summary, `Restore original` + `User-added` promotion flow; 25/25 tests passing).
+- 2026-12-08: Completed T2 verifier hardening (NFKC/lowercase normalized offset map with emoji + zero-width safety, 3–300 char bounds, token-window `>= 0.92` fuzzy matcher + number/date/currency guard, `claims`/`discarded`/`stats`, duplicate-span flagging, minimal two-source A/B verification; 20/20 tests passing).
 - 2026-12-08: Completed read-only audit and T1 (23-decision catalog, 8 canonical domain mapping, `{decisions, extra_items}` prompt/schema with 1 JSON repair attempt, deterministic Missing logic, 13/13 tests passing). Known local blocker: `next build` fails on Windows with `@tailwindcss/turbopack` `connect EACCES 127.0.0.1:57955`.
