@@ -34,7 +34,7 @@
 
 ### Phase C: Optional Auth & Validation
 - [x] Supabase Auth (guest default, RLS history)
-- [x] Unit tests (36/36 passing via `npm test`)
+- [x] Unit tests (38/38 passing via `npm test`)
 - [ ] Deploy to Vercel Hobby (Free)
 - [ ] User feedback sessions (0/8 done)
 
@@ -55,7 +55,7 @@
 - [ ] 20-request golden benchmark (>=95% exact quote verification, 0% silent fabrication)
 - [ ] Adversarial red-team tests (injections, typos, empty/huge inputs)
 - [x] Offline deterministic fallback mode (implemented in `llm-client.ts` + tested)
-- [ ] Full WCAG 2.2 AA keyboard + contrast audit (`docs/a11y-audit.md`)
+- [x] Full WCAG 2.2 AA keyboard + contrast audit (`docs/a11y-audit.md`)
 - [ ] Final presentation + known limitations + roadmap
 
 ## Feedback Log
@@ -64,6 +64,7 @@
 | — | — | — | — | — |
 
 ## Changelog
+- 2026-12-08: Implemented Light/Dark/System theme system (`docs/07_UX_SIMPLIFICATION_AND_THEMING.md` §5): CSS variables + `@theme inline` mappings in `src/app/globals.css`, flash-free head script & `suppressHydrationWarning` in `src/app/layout.tsx` (`src/lib/theme.ts`), `ThemeToggle` (`Light | Dark | System` persisted via `briefready-theme` + live OS `matchMedia`), replaced all hard-coded component hex values with semantic tokens, verified WCAG AA contrast pairs in `docs/a11y-audit.md`, and tuned Groq `openai/gpt-oss-*` (`reasoning_effort: "low"`, `max_completion_tokens: 4096`) cutting sample latency to ~3.5s; 38/38 tests passing.
 - 2026-12-08: Completed §1–§3 question-logic and `deferred` smell fixes (`smell-scanner.ts`, `schema.ts`, `span-verifier.ts`, `llm-client.ts`, `questions.ts`): enforced `conflict > decision-specific > smell > generic` template priority, added `deferred` and `relative_date` smell categories with §3 open/delegated reasons, fixed `"pages TBD"` -> page count and `"ASAP"` -> date templates, kept content split (`C1` Ask first, `C2` & `C3` languages Ask later), bundled `"Before we start"` scope-risk question (when `T2`/`R3`/`R4` unsettled), enforced Ask first `<= 5 (+ bundled)`, Ask later `<= 7`, `<= 25` words per regular question, and typographic `“ ”` quotes, and added deterministic `getReadinessVerdict` (0 / 1–2 / 3+ open P1); 36/36 tests passing (no UI changes).
 - 2026-12-08: Completed T6 (SHA-256 hashed client IPs in `rate-limit.ts` with zero-dependency Upstash Redis REST sliding window + one-time startup warning fallback to `InMemoryRateLimiter`, per-provider `ProviderCircuitBreaker` in `circuit-breaker.ts` skipping open providers for 60s after 3 failures + single exponential-backoff retry in `llm-client.ts`, `GET /api/health` returning `{ ok, providers: { gemini, groq }, mode, rate_limit }` with no secrets, metadata-only `/api/analyze` logging, and live `/api/health` header mode badge in `BriefReadyWorkspace`; 32/32 tests passing).
 - 2026-12-08: Completed T5 (flat Design System v2 UI updates per `03_DESIGN_SYSTEM.md`: `TrustStrip` with `"What does verified mean?"` toggle and discarded notice, `ModeBanner` for Offline/Groq failover modes, `globals.css` v2 tokens + `#111827` 2px focus ring + reduced-motion support, focusable highlighted evidence buttons with `aria-label`, dismissible session-stored Privacy Notice, hidden-characters warning, `AuditPanel` click-to-focus scroll, `QuestionsPanel` per-question Include checkboxes + `aria-live="polite"` copy toasts, `BriefReadyWorkspace` skip link + header Samples picker + `<1024px` 4-tab bar preserving `activeHighlightId`; zero pipeline changes; 28/28 tests passing).

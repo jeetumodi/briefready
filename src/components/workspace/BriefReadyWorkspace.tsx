@@ -41,6 +41,7 @@ import { ModeBanner } from "./ModeBanner";
 import { QuestionsPanel } from "./QuestionsPanel";
 import { SourcePane } from "./SourcePane";
 import { StatusBadge } from "./StatusBadge";
+import { ThemeToggle } from "./ThemeToggle";
 import { TrustStrip } from "./TrustStrip";
 
 type WorkspaceTab = "audit" | "brief" | "questions";
@@ -668,10 +669,10 @@ export function BriefReadyWorkspace() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#F8F9FA] text-[#111827]">
+    <div className="flex min-h-screen flex-col bg-canvas text-ink">
       <a
         href="#main-workspace"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded focus:border focus:border-[#111827] focus:bg-white focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-[#111827]"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded focus:border focus:border-ink focus:bg-surface focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-ink"
       >
         Skip to main content
       </a>
@@ -681,22 +682,22 @@ export function BriefReadyWorkspace() {
       </div>
 
       {/* Top Editorial Header */}
-      <header className="border-b border-[#D0D7DE] bg-white">
+      <header className="border-b border-line bg-surface">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded bg-[#1D4ED8] text-white">
+            <div className="flex h-8 w-8 items-center justify-center rounded bg-primary text-on-primary">
               <FileCheck2 className="h-4 w-4" aria-hidden="true" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-base font-bold tracking-tight text-[#111827]">
+                <h1 className="text-base font-bold tracking-tight text-ink">
                   BriefReady
                 </h1>
-                <span className="rounded border border-[#D0D7DE] bg-[#F1F3F5] px-1.5 py-0.5 font-mono text-xs font-medium text-[#4B5563]">
+                <span className="rounded border border-line bg-subtle px-1.5 py-0.5 font-mono text-xs font-medium text-ink-2">
                   Project Brief Review
                 </span>
               </div>
-              <p className="text-xs text-[#4B5563]">
+              <p className="text-xs text-ink-2">
                 Evidence-grounded brief auditor · Zero silent assumptions
               </p>
             </div>
@@ -712,7 +713,7 @@ export function BriefReadyWorkspace() {
                   handleSelectHeaderSample(event.target.value);
                 }
               }}
-              className="min-h-[32px] rounded border border-[#6B7280] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] hover:border-[#111827] disabled:bg-[#F3F4F6] disabled:text-[#6B7280]"
+              className="min-h-[32px] rounded border border-line-strong bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:border-ink disabled:bg-subtle disabled:text-ink-2"
             >
               <option value="" disabled>
                 Samples ▾
@@ -724,17 +725,19 @@ export function BriefReadyWorkspace() {
               ))}
             </select>
 
+            <ThemeToggle />
+
             {analysisMeta ? (
               <>
-                <span className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-[#D0D7DE] bg-[#F8F9FA] px-2.5 py-1 font-mono text-xs text-[#111827]">
+                <span className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-line bg-canvas px-2.5 py-1 font-mono text-xs text-ink">
                   <ShieldCheck
-                    className="h-3.5 w-3.5 text-[#14532D]"
+                    className="h-3.5 w-3.5 text-ok-line"
                     aria-hidden="true"
                   />
                   {formatProviderLabel(analysisMeta)} · {analysisMeta.latency_ms}ms
                 </span>
                 {analysisMeta.downgraded_count > 0 && (
-                  <span className="inline-flex min-h-[32px] items-center rounded border border-[#FCA5A5] bg-[#FEE2E2] px-2.5 py-1 font-mono text-xs font-medium text-[#7F1D1D]">
+                  <span className="inline-flex min-h-[32px] items-center rounded border border-miss-border bg-miss-bg px-2.5 py-1 font-mono text-xs font-medium text-miss-text">
                     {analysisMeta.downgraded_count} unverified claim
                     {analysisMeta.downgraded_count === 1 ? "" : "s"} downgraded
                   </span>
@@ -742,9 +745,9 @@ export function BriefReadyWorkspace() {
               </>
             ) : (
               healthStatus && (
-                <span className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-[#D0D7DE] bg-[#F8F9FA] px-2.5 py-1 font-mono text-xs text-[#111827]">
+                <span className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-line bg-canvas px-2.5 py-1 font-mono text-xs text-ink">
                   <ShieldCheck
-                    className="h-3.5 w-3.5 text-[#14532D]"
+                    className="h-3.5 w-3.5 text-ok-line"
                     aria-hidden="true"
                   />
                   {formatHealthModeLabel(healthStatus)}
@@ -774,15 +777,15 @@ export function BriefReadyWorkspace() {
         {/* Mobile (< 1024px) Single-Pane 4-Tab Bar */}
         <nav
           aria-label="Mobile workspace sections"
-          className="col-span-1 flex flex-wrap items-center gap-1 rounded-md border border-[#D0D7DE] bg-white p-1.5 lg:hidden"
+          className="col-span-1 flex flex-wrap items-center gap-1 rounded-md border border-line bg-surface p-1.5 lg:hidden"
         >
           <button
             type="button"
             onClick={() => setMobileTab("source")}
             className={`inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold ${
               mobileTab === "source"
-                ? "bg-[#1D4ED8] text-white"
-                : "text-[#4B5563] hover:bg-[#F1F3F5] hover:text-[#111827]"
+                ? "bg-primary text-on-primary"
+                : "text-ink-2 hover:bg-subtle hover:text-ink"
             }`}
           >
             <FileText className="h-3.5 w-3.5" aria-hidden="true" />
@@ -797,8 +800,8 @@ export function BriefReadyWorkspace() {
             }}
             className={`inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold ${
               mobileTab === "audit"
-                ? "bg-[#1D4ED8] text-white"
-                : "text-[#4B5563] hover:bg-[#F1F3F5] hover:text-[#111827]"
+                ? "bg-primary text-on-primary"
+                : "text-ink-2 hover:bg-subtle hover:text-ink"
             }`}
           >
             <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
@@ -814,8 +817,8 @@ export function BriefReadyWorkspace() {
             }}
             className={`inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
               mobileTab === "brief"
-                ? "bg-[#1D4ED8] text-white"
-                : "text-[#4B5563] hover:bg-[#F1F3F5] hover:text-[#111827]"
+                ? "bg-primary text-on-primary"
+                : "text-ink-2 hover:bg-subtle hover:text-ink"
             }`}
           >
             <CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />
@@ -831,8 +834,8 @@ export function BriefReadyWorkspace() {
             }}
             className={`inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
               mobileTab === "questions"
-                ? "bg-[#1D4ED8] text-white"
-                : "text-[#4B5563] hover:bg-[#F1F3F5] hover:text-[#111827]"
+                ? "bg-primary text-on-primary"
+                : "text-ink-2 hover:bg-subtle hover:text-ink"
             }`}
           >
             <MessageSquareQuote className="h-3.5 w-3.5" aria-hidden="true" />
@@ -873,38 +876,38 @@ export function BriefReadyWorkspace() {
           {!hasResults ? (
             <section
               aria-label="Verify-Before-Write pipeline overview"
-              className="rounded-md border border-[#D0D7DE] bg-white p-6"
+              className="rounded-md border border-line bg-surface p-6"
             >
-              <h2 className="text-base font-semibold text-[#111827]">
+              <h2 className="text-base font-semibold text-ink">
                 Verify-Before-Write Brief Audit
               </h2>
-              <p className="mt-1 text-sm text-[#4B5563]">
+              <p className="mt-1 text-sm text-ink-2">
                 Paste an unstructured client email, DM, or Slack thread on the
                 left—or choose a quick sample—to separate hard evidence from
                 ambiguity.
               </p>
 
               <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div className="rounded border border-[#D0D7DE] bg-[#F8F9FA] p-3.5">
+                <div className="rounded border border-line bg-canvas p-3.5">
                   <StatusBadge status="Confirmed" compact />
-                  <p className="mt-2 text-xs leading-relaxed text-[#4B5563]">
+                  <p className="mt-2 text-xs leading-relaxed text-ink-2">
                     Mechanically verified verbatim substring match in the source
                     request. Allowed into the editable brief.
                   </p>
                 </div>
-                <div className="rounded border border-[#D0D7DE] bg-[#F8F9FA] p-3.5">
+                <div className="rounded border border-line bg-canvas p-3.5">
                   <StatusBadge status="Unclear" compact />
-                  <p className="mt-2 text-xs leading-relaxed text-[#4B5563]">
+                  <p className="mt-2 text-xs leading-relaxed text-ink-2">
                     Subjective terms (&ldquo;modern&rdquo;, &ldquo;quickly&rdquo;,
                     &ldquo;if possible&rdquo;) flagged by our ISO 29148 smell
                     scanner.
                   </p>
                 </div>
-                <div className="rounded border border-[#D0D7DE] bg-[#F8F9FA] p-3.5">
+                <div className="rounded border border-line bg-canvas p-3.5">
                   <StatusBadge status="Missing" compact />
-                  <p className="mt-2 text-xs leading-relaxed text-[#4B5563]">
+                  <p className="mt-2 text-xs leading-relaxed text-ink-2">
                     Unstated domains or downgraded unverified quotes. Locked to{" "}
-                    <span className="font-mono text-[#111827]">
+                    <span className="font-mono text-ink">
                       {UNRESOLVED_FALLBACK}
                     </span>
                     .
@@ -912,8 +915,8 @@ export function BriefReadyWorkspace() {
                 </div>
               </div>
 
-              <div className="mt-5 rounded border border-[#D0D7DE] bg-[#F1F3F5] p-3.5 text-xs text-[#4B5563]">
-                <strong className="font-semibold text-[#111827]">
+              <div className="mt-5 rounded border border-line bg-subtle p-3.5 text-xs text-ink-2">
+                <strong className="font-semibold text-ink">
                   Pipeline execution order:
                 </strong>{" "}
                 <span className="font-mono">
@@ -926,7 +929,7 @@ export function BriefReadyWorkspace() {
               {/* Workspace Tab Bar (Desktop >= 1024px) */}
               <nav
                 aria-label="Workspace output views"
-                className="hidden flex-wrap items-center gap-1 rounded-md border border-[#D0D7DE] bg-white p-1.5 lg:flex"
+                className="hidden flex-wrap items-center gap-1 rounded-md border border-line bg-surface p-1.5 lg:flex"
               >
                 <button
                   type="button"
@@ -936,8 +939,8 @@ export function BriefReadyWorkspace() {
                   }}
                   className={`inline-flex min-h-[36px] items-center gap-2 rounded px-3 py-1.5 text-xs font-semibold ${
                     activeTab === "audit"
-                      ? "bg-[#1D4ED8] text-white"
-                      : "text-[#4B5563] hover:bg-[#F1F3F5] hover:text-[#111827]"
+                      ? "bg-primary text-on-primary"
+                      : "text-ink-2 hover:bg-subtle hover:text-ink"
                   }`}
                 >
                   <ClipboardList className="h-4 w-4" aria-hidden="true" />
@@ -945,8 +948,8 @@ export function BriefReadyWorkspace() {
                   <span
                     className={`rounded px-1.5 py-0.5 font-mono text-xs ${
                       activeTab === "audit"
-                        ? "bg-[#1E40AF] text-white"
-                        : "bg-[#F1F3F5] text-[#111827]"
+                        ? "bg-primary-hover text-on-primary"
+                        : "bg-subtle text-ink"
                     }`}
                   >
                     {confirmedItems.length +
@@ -963,8 +966,8 @@ export function BriefReadyWorkspace() {
                   }}
                   className={`inline-flex min-h-[36px] items-center gap-2 rounded px-3 py-1.5 text-xs font-semibold ${
                     activeTab === "brief"
-                      ? "bg-[#1D4ED8] text-white"
-                      : "text-[#4B5563] hover:bg-[#F1F3F5] hover:text-[#111827]"
+                      ? "bg-primary text-on-primary"
+                      : "text-ink-2 hover:bg-subtle hover:text-ink"
                   }`}
                 >
                   <CheckSquare className="h-4 w-4" aria-hidden="true" />
@@ -972,8 +975,8 @@ export function BriefReadyWorkspace() {
                   <span
                     className={`rounded px-1.5 py-0.5 font-mono text-xs ${
                       activeTab === "brief"
-                        ? "bg-[#1E40AF] text-white"
-                        : "bg-[#F1F3F5] text-[#111827]"
+                        ? "bg-primary-hover text-on-primary"
+                        : "bg-subtle text-ink"
                     }`}
                   >
                     {confirmedItems.length > 0 ? (
@@ -995,8 +998,8 @@ export function BriefReadyWorkspace() {
                   }}
                   className={`inline-flex min-h-[36px] items-center gap-2 rounded px-3 py-1.5 text-xs font-semibold ${
                     activeTab === "questions"
-                      ? "bg-[#1D4ED8] text-white"
-                      : "text-[#4B5563] hover:bg-[#F1F3F5] hover:text-[#111827]"
+                      ? "bg-primary text-on-primary"
+                      : "text-ink-2 hover:bg-subtle hover:text-ink"
                   }`}
                 >
                   <MessageSquareQuote className="h-4 w-4" aria-hidden="true" />
@@ -1004,8 +1007,8 @@ export function BriefReadyWorkspace() {
                   <span
                     className={`rounded px-1.5 py-0.5 font-mono text-xs ${
                       activeTab === "questions"
-                        ? "bg-[#1E40AF] text-white"
-                        : "bg-[#F1F3F5] text-[#111827]"
+                        ? "bg-primary-hover text-on-primary"
+                        : "bg-subtle text-ink"
                     }`}
                   >
                     {questions.length}
@@ -1016,7 +1019,7 @@ export function BriefReadyWorkspace() {
               {analysisMeta && <ModeBanner meta={analysisMeta} />}
 
               {analysisMeta && analysisMeta.warnings.length > 0 && (
-                <div className="rounded-md border border-[#FCD34D] bg-[#FEF3C7] px-3.5 py-2 text-xs text-[#78350F]">
+                <div className="rounded-md border border-warn-border bg-warn-bg px-3.5 py-2 text-xs text-warn-text">
                   {analysisMeta.warnings.map((warning, idx) => (
                     <p key={idx}>{warning}</p>
                   ))}

@@ -3,6 +3,15 @@
 All notable changes to BriefReady are documented here for Round 2 and Round 3 judging verification.
 
 ## [Unreleased]
+### Added — 2026-12-08 (Light / Dark / System Theme System §5 & Groq Speed Optimization)
+- Added `src/lib/theme.ts` (`THEME_STORAGE_KEY = "briefready-theme"`, `THEME_INIT_SCRIPT`, `parseThemePreference`, `resolveTheme`, `readStoredTheme`, `writeStoredTheme`, `applyThemePreference`) and updated `src/app/layout.tsx` with `suppressHydrationWarning` on `<html>` plus the flash-free inline `<head>` script.
+- Updated `src/app/globals.css` with `:root` (Light) and `html.dark` (Dark) CSS variables mapped cleanly via `@theme inline` (`canvas`, `surface`, `subtle`, `line`, `line-strong`, `ink`, `ink-2`, `primary`, `primary-hover`, `on-primary`, `link`, `focus`, `ok-*`, `warn-*`, `miss-*`, `info-*`, `scrim`) plus `color-scheme` support.
+- Added `src/components/workspace/ThemeToggle.tsx` (`role="group" aria-label="Theme"`, keyboard-operable `Light | Dark | System` buttons with `aria-pressed`, `localStorage` persistence wrapped in `try/catch`, and live `matchMedia("(prefers-color-scheme: dark)")` tracking) in the workspace header.
+- Replaced all hard-coded hex colors across `src/app/layout.tsx` and all `src/components/workspace/*.tsx` files (highlights, badges, inputs, textareas, selects, banners, toasts, modals, and drawers) with semantic CSS-variable tokens, preserving flat styling and dual-coding (`CheckCircle2`/`AlertTriangle`/`CircleDashed` icons + text + solid vs dashed underline).
+- Adjusted dark `--primary-hover` (`#1D4ED8`), `--link` (`#60A5FA`), and dark status container borders (`#15803D`, `#B45309`, `#DC2626`, `#2563EB`) so all text (`>= 4.5:1`) and border/underline/focus (`>= 3.0:1`) pairs meet WCAG 2.2 AA in both themes (`docs/a11y-audit.md`).
+- Updated `src/lib/pipeline/llm-client.ts` and `src/lib/pipeline/questions.ts` to set `max_completion_tokens: 4096`/`2048` and `reasoning_effort: "low"` for Groq `openai/gpt-oss-*` models, reducing latency across synthetic samples while keeping `0` discarded quotes.
+- Extended Test 26 (asserting zero hard-coded hex in `.tsx`) and added Tests 35–36 in `tests/verifier.test.ts` verifying theme resolution, FOUC `<head>` script, and automated WCAG AA contrast ratios across both CSS themes (`38/38` passing).
+
 ### Changed — 2026-12-08 (UX Simplification §1–§3 Question Logic & Deferred Smells — No UI Changes)
 - Updated `src/lib/pipeline/smell-scanner.ts` and `src/lib/pipeline/schema.ts` to add `deferred` (TBD, TBC, "to be decided", "not sure yet", "figure out later", "you decide", "up to you", "whatever works", "surprise me") and `relative_date` (ASAP, "next week", "next Friday", "end of month", etc.) smell categories plus §3 open vs builder-delegated reasons (`smellCategoryToTag`, `isDelegatedDeferredTerm`).
 - Updated `src/lib/pipeline/span-verifier.ts` and `src/lib/pipeline/llm-client.ts` to deterministically downgrade claims overlapping `deferred`, `relative_date`, or ISO 29148 smell spans to `Unclear` with canonical `smellTags` and §3 ambiguity reasons (raised `VerifiedAnalysisResultSchema.prioritized_questions` max to `13`).

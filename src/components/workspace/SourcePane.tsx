@@ -117,16 +117,16 @@ export function SourcePane({
   return (
     <section
       aria-label="Original client request"
-      className="flex flex-col rounded-md border border-[#D0D7DE] bg-white"
+      className="flex flex-col rounded-md border border-line bg-surface"
     >
       {/* Pane Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D0D7DE] px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
         <div className="flex items-center gap-2">
           <FileText
-            className="h-4 w-4 text-[#4B5563]"
+            className="h-4 w-4 text-ink-2"
             aria-hidden="true"
           />
-          <h2 className="text-base font-semibold text-[#111827]">
+          <h2 className="text-base font-semibold text-ink">
             Original Client Request
           </h2>
         </div>
@@ -137,7 +137,7 @@ export function SourcePane({
               <button
                 type="button"
                 onClick={() => onToggleEditInput(true)}
-                className="inline-flex min-h-[28px] items-center gap-1.5 rounded border border-[#D0D7DE] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] hover:border-[#6B7280] hover:bg-[#F1F3F5]"
+                className="inline-flex min-h-[28px] items-center gap-1.5 rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:border-line-strong hover:bg-subtle"
               >
                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                 Edit Text
@@ -146,7 +146,7 @@ export function SourcePane({
               <button
                 type="button"
                 onClick={() => onToggleEditInput(false)}
-                className="inline-flex min-h-[28px] items-center gap-1.5 rounded border border-[#D0D7DE] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] hover:border-[#6B7280] hover:bg-[#F1F3F5]"
+                className="inline-flex min-h-[28px] items-center gap-1.5 rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:border-line-strong hover:bg-subtle"
               >
                 <SearchCheck className="h-3.5 w-3.5" aria-hidden="true" />
                 View Highlights
@@ -161,15 +161,15 @@ export function SourcePane({
         <div
           role="region"
           aria-label="Privacy notice"
-          className="flex items-start justify-between gap-2 border-b border-[#D0D7DE] bg-[#F1F3F5] px-4 py-2.5 text-xs text-[#4B5563]"
+          className="flex items-start justify-between gap-2 border-b border-line bg-subtle px-4 py-2.5 text-xs text-ink-2"
         >
           <div className="flex items-start gap-2">
             <ShieldAlert
-              className="mt-0.5 h-4 w-4 shrink-0 text-[#78350F]"
+              className="mt-0.5 h-4 w-4 shrink-0 text-warn-text"
               aria-hidden="true"
             />
             <p>
-              <strong className="font-semibold text-[#111827]">
+              <strong className="font-semibold text-ink">
                 Privacy notice:
               </strong>{" "}
               Free AI tier: don&apos;t paste confidential or personal client
@@ -180,7 +180,7 @@ export function SourcePane({
             type="button"
             onClick={handleDismissPrivacy}
             aria-label="Dismiss privacy notice"
-            className="inline-flex min-h-[24px] min-w-[24px] shrink-0 items-center justify-center rounded border border-[#D0D7DE] bg-white text-[#4B5563] hover:border-[#6B7280] hover:text-[#111827]"
+            className="inline-flex min-h-[24px] min-w-[24px] shrink-0 items-center justify-center rounded border border-line bg-surface text-ink-2 hover:border-line-strong hover:text-ink"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -188,12 +188,12 @@ export function SourcePane({
       )}
 
       {/* Built-in Synthetic Sample Buttons */}
-      <div className="border-b border-[#D0D7DE] px-4 py-3">
+      <div className="border-b border-line px-4 py-3">
         <div className="mb-2 flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-[#4B5563]">
+          <span className="text-xs font-medium text-ink-2">
             Quick test samples:
           </span>
-          <span className="font-mono text-xs text-[#4B5563]">
+          <span className="font-mono text-xs text-ink-2">
             Zero login required
           </span>
         </div>
@@ -207,10 +207,10 @@ export function SourcePane({
                 onChangeInput(sample.text);
                 onToggleEditInput(true);
               }}
-              className="inline-flex min-h-[28px] items-center gap-1.5 rounded border border-[#D0D7DE] bg-[#F8F9FA] px-2.5 py-1 text-xs font-medium text-[#111827] hover:border-[#6B7280] hover:bg-[#F1F3F5] disabled:bg-[#E5E7EB] disabled:text-[#6B7280]"
+              className="inline-flex min-h-[28px] items-center gap-1.5 rounded border border-line bg-canvas px-2.5 py-1 text-xs font-medium text-ink hover:border-line-strong hover:bg-subtle disabled:bg-subtle disabled:text-ink-2"
             >
               <span>{sample.label}</span>
-              <span className="font-mono text-xs text-[#4B5563]">
+              <span className="font-mono text-xs text-ink-2">
                 {sample.channelTag}
               </span>
             </button>
@@ -223,7 +223,7 @@ export function SourcePane({
         {strippedTagCount > 0 && (
           <div
             role="status"
-            className="rounded border border-[#93C5FD] bg-[#EFF6FF] px-3 py-2 text-xs font-medium text-[#1E3A8A]"
+            className="rounded border border-info-border bg-info-bg px-3 py-2 text-xs font-medium text-info-text"
           >
             {strippedTagCount} hidden character
             {strippedTagCount === 1 ? "" : "s"} removed before analysis.
@@ -232,24 +232,24 @@ export function SourcePane({
 
         {showAnnotated ? (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#D0D7DE] bg-[#F8F9FA] px-3 py-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-canvas px-3 py-2 text-xs">
               <div className="flex flex-wrap items-center gap-3">
-                <span className="inline-flex items-center gap-1.5 text-[#111827]">
-                  <span className="inline-block h-3 w-3 border-b-2 border-solid border-[#15803D] bg-[#DCFCE7]" />
+                <span className="inline-flex items-center gap-1.5 text-ink">
+                  <span className="inline-block h-3 w-3 border-b-2 border-solid border-ok-line bg-ok-bg" />
                   Confirmed Quote
                 </span>
-                <span className="inline-flex items-center gap-1.5 text-[#111827]">
-                  <span className="inline-block h-3 w-3 border-b-2 border-dashed border-[#B45309] bg-[#FEF3C7]" />
+                <span className="inline-flex items-center gap-1.5 text-ink">
+                  <span className="inline-block h-3 w-3 border-b-2 border-dashed border-warn-line bg-warn-bg" />
                   Unclear / Smell
                 </span>
               </div>
-              <span className="font-mono text-xs text-[#4B5563]">
+              <span className="font-mono text-xs text-ink-2">
                 {smellCount} ISO 29148 smell{smellCount === 1 ? "" : "s"}
               </span>
             </div>
 
             <div
-              className="max-h-[460px] min-h-[260px] max-w-[72ch] overflow-y-auto whitespace-pre-wrap rounded border border-[#D0D7DE] bg-white p-3.5 text-sm leading-[22px] text-[#111827]"
+              className="max-h-[460px] min-h-[260px] max-w-[72ch] overflow-y-auto whitespace-pre-wrap rounded border border-line bg-surface p-3.5 text-sm leading-[22px] text-ink"
               data-testid="annotated-source-text"
             >
               {segments.map((seg) => {
@@ -260,8 +260,8 @@ export function SourcePane({
                 const isActive = seg.highlight.id === activeHighlightId;
                 const highlightClasses =
                   seg.highlight.status === "Confirmed"
-                    ? "bg-[#DCFCE7] border-b-2 border-solid border-[#15803D] text-[#111827]"
-                    : "bg-[#FEF3C7] border-b-2 border-dashed border-[#B45309] text-[#111827]";
+                    ? "bg-ok-bg border-b-2 border-solid border-ok-line text-ink"
+                    : "bg-warn-bg border-b-2 border-dashed border-warn-line text-ink";
 
                 return (
                   <button
@@ -284,7 +284,7 @@ export function SourcePane({
                     }}
                     title={`${seg.highlight.status} (${seg.highlight.domainLabel}): ${seg.highlight.summary}`}
                     className={`inline min-h-[24px] cursor-pointer px-0.5 text-left ${highlightClasses} ${
-                      isActive ? "ring-2 ring-[#111827] rounded-sm" : ""
+                      isActive ? "ring-2 ring-focus rounded-sm" : ""
                     }`}
                   >
                     {seg.text}
@@ -294,14 +294,14 @@ export function SourcePane({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <p className="text-xs text-[#4B5563]">
+              <p className="text-xs text-ink-2">
                 Select any highlighted phrase (click or Tab + Enter) to inspect
                 its audit item.
               </p>
               <button
                 type="button"
                 onClick={onResetWorkspace}
-                className="inline-flex min-h-[28px] items-center gap-1.5 rounded border border-[#D0D7DE] bg-white px-2.5 py-1.5 text-xs font-medium text-[#111827] hover:border-[#6B7280] hover:bg-[#F1F3F5]"
+                className="inline-flex min-h-[28px] items-center gap-1.5 rounded border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink hover:border-line-strong hover:bg-subtle"
               >
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 New Request
@@ -312,7 +312,7 @@ export function SourcePane({
           <>
             <label
               htmlFor="client-request-input"
-              className="text-xs font-medium text-[#111827]"
+              className="text-xs font-medium text-ink"
             >
               Paste client message, email, or DM
             </label>
@@ -330,13 +330,13 @@ export function SourcePane({
               }}
               placeholder='Paste an unstructured client email, Slack thread, or DM (e.g., "Build a modern website quickly")...'
               rows={11}
-              className="w-full resize-y rounded border border-[#6B7280] bg-white p-3 text-sm leading-[22px] text-[#111827] placeholder:text-[#4B5563] focus:border-[#1D4ED8] focus:outline-none"
+              className="w-full resize-y rounded border border-line-strong bg-surface p-3 text-sm leading-[22px] text-ink placeholder:text-ink-2 focus:border-primary focus:outline-none"
             />
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span
                 className={`font-mono text-xs ${
-                  isOverLimit ? "font-semibold text-[#B91C1C]" : "text-[#4B5563]"
+                  isOverLimit ? "font-semibold text-miss-text" : "text-ink-2"
                 }`}
               >
                 {charCount.toLocaleString("en-US")} /{" "}
@@ -349,7 +349,7 @@ export function SourcePane({
                     type="button"
                     disabled={isAnalyzing}
                     onClick={onResetWorkspace}
-                    className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-[#D0D7DE] bg-white px-3 py-1.5 text-xs font-medium text-[#111827] hover:border-[#6B7280] hover:bg-[#F1F3F5] disabled:bg-[#E5E7EB] disabled:text-[#6B7280]"
+                    className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:border-line-strong hover:bg-subtle disabled:bg-subtle disabled:text-ink-2"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     Clear
@@ -361,7 +361,7 @@ export function SourcePane({
                   aria-busy={isAnalyzing}
                   disabled={isAnalyzing || isEmpty || isOverLimit}
                   onClick={() => onAnalyze()}
-                  className="inline-flex min-h-[36px] items-center gap-2 rounded bg-[#1D4ED8] px-4 py-2 text-sm font-medium text-white hover:bg-[#1E40AF] disabled:cursor-not-allowed disabled:bg-[#E5E7EB] disabled:text-[#6B7280]"
+                  className="inline-flex min-h-[36px] items-center gap-2 rounded bg-primary px-4 py-2 text-sm font-medium text-on-primary hover:bg-primary-hover disabled:cursor-not-allowed disabled:bg-subtle disabled:text-ink-2"
                 >
                   <SearchCheck className="h-4 w-4" aria-hidden="true" />
                   <span>{isAnalyzing ? "Analyzing…" : "Analyze Request"}</span>
@@ -374,7 +374,7 @@ export function SourcePane({
         {errorMessage && (
           <div
             role="alert"
-            className="rounded border border-[#FCA5A5] bg-[#FEE2E2] px-3 py-2 text-xs font-medium text-[#7F1D1D]"
+            className="rounded border border-miss-border bg-miss-bg px-3 py-2 text-xs font-medium text-miss-text"
           >
             {errorMessage}
           </div>

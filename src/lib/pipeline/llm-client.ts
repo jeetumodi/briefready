@@ -523,6 +523,10 @@ function createDefaultGroqClient(apiKey: string): GroqClientLike {
         {
           model,
           temperature: 0,
+          max_completion_tokens: 4_096,
+          ...(model.startsWith("openai/gpt-oss")
+            ? { reasoning_effort: "low" as const }
+            : {}),
           response_format: { type: "json_object" },
           messages: [
             {

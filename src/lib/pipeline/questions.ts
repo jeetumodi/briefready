@@ -874,11 +874,16 @@ export async function polishQuestionsTone(
         });
         rawJson = resp.text ?? null;
       } else if (groqKey) {
+        const groqModel = process.env.GROQ_MODEL ?? "openai/gpt-oss-120b";
         const groq = new Groq({ apiKey: groqKey });
         const completion = await groq.chat.completions.create(
           {
-            model: process.env.GROQ_MODEL ?? "openai/gpt-oss-120b",
+            model: groqModel,
             temperature: 0,
+            max_completion_tokens: 2_048,
+            ...(groqModel.startsWith("openai/gpt-oss")
+              ? { reasoning_effort: "low" as const }
+              : {}),
             response_format: { type: "json_object" },
             messages: [
               { role: "system", content: QUESTION_POLISH_SYSTEM_PROMPT },

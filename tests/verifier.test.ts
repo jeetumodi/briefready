@@ -52,6 +52,12 @@ import {
 } from "../src/lib/supabase/briefs-schema.ts";
 import { getSupabaseConfig } from "../src/lib/supabase/config.ts";
 import {
+  THEME_INIT_SCRIPT,
+  THEME_STORAGE_KEY,
+  parseThemePreference,
+  resolveTheme,
+} from "../src/lib/theme.ts";
+import {
   BRIEF_HEADER_DISCLAIMER,
   buildHighlightAriaLabel,
   buildSourceHighlightSegments,
@@ -1944,6 +1950,9 @@ test("26. T5 Design System v2 flat UI check: zero gradients, shadows, backdrop-b
     if (match) {
       violations.push(`${path.relative(process.cwd(), file)}: ${match[0]}`);
     }
+    if (file.endsWith(".tsx") && /#[0-9A-Fa-f]{3,8}/.test(content)) {
+      violations.push(`${path.relative(process.cwd(), file)}: hard-coded hex`);
+    }
   }
   assert.deepEqual(violations, []);
 });
@@ -2590,4 +2599,136 @@ test("34. §3 Deterministic readiness verdict matches 0 / 1-2 / 3+ open P1 thres
     ]),
     "Not ready yet — ask these first",
   );
+});
+
+test("35. §5 Theme system helpers, flash-free head script, suppressHydrationWarning, and ThemeToggle contract", () => {
+  assert.equal(THEME_STORAGE_KEY, "briefready-theme");
+  assert.equal(parseThemePreference("light"), "light");
+  assert.equal(parseThemePreference("dark"), "dark");
+  assert.equal(parseThemePreference("system"), "system");
+  assert.equal(parseThemePreference("unknown"), "system");
+  assert.equal(parseThemePreference(null), "system");
+
+  assert.equal(resolveTheme("light", true), "light");
+  assert.equal(resolveTheme("dark", false), "dark");
+  assert.equal(resolveTheme("system", true), "dark");
+  assert.equal(resolveTheme("system", false), "light");
+
+  assert.ok(THEME_INIT_SCRIPT.includes("briefready-theme"));
+  assert.ok(THEME_INIT_SCRIPT.includes("prefers-color-scheme: dark"));
+  assert.ok(THEME_INIT_SCRIPT.includes("colorScheme"));
+
+  const layoutSrc = fs.readFileSync(path.resolve("src/app/layout.tsx"), "utf8");
+  assert.ok(layoutSrc.includes("suppressHydrationWarning"));
+  assert.ok(layoutSrc.includes("THEME_INIT_SCRIPT"));
+
+  const toggleSrc = fs.readFileSync(
+    path.resolve("src/components/workspace/ThemeToggle.tsx"),
+    "utf8",
+  );
+  assert.ok(toggleSrc.includes('aria-label="Theme"'));
+  assert.ok(toggleSrc.includes("Light"));
+  assert.ok(toggleSrc.includes("Dark"));
+  assert.ok(toggleSrc.includes("System"));
+});
+
+test("36. §5 Light and Dark CSS variables satisfy WCAG 2.2 AA contrast (>=4.5:1 text, >=3:1 borders/underlines/focus)", () => {
+  const css = fs.readFileSync(path.resolve("src/app/globals.css"), "utf8");
+  const rootMatch = /:root\s*\{([\s\S]*?)\n\}/.exec(css);
+  const darkMatch = /html\.dark\s*\{([\s\S]*?)\n\}/.exec(css);
+  assert.ok(rootMatch, "Missing :root tokens in globals.css");
+  assert.ok(darkMatch, "Missing html.dark tokens in globals.css");
+
+  const extractVars = (block: string) => {
+    const vars: Record<string, string> = {};
+    const re = /--([a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(block)) !== null) {
+      vars[m[1]] = m[2].toLowerCase();
+    }
+    return vars;
+  };
+
+  const lum = (hex: string) => {
+    const rgb = hex
+      .slice(1)
+      .match(/.{2}/g)!
+      .map((part) => {
+        const v = Number.parseInt(part, 16) / 255;
+        return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+      });
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  };
+
+  const contrast = (a: string, b: string) => {
+    const la = lum(a);
+    const lb = lum(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  };
+
+  const light = extractVars(rootMatch[1]);
+  const dark = extractVars(darkMatch[1]);
+
+  for (const [themeName, tokens] of [
+    ["light", light],
+    ["dark", dark],
+  ] as const) {
+    const textPairs: Array<[string, string]> = [
+      ["ink", "canvas"],
+      ["ink", "surface"],
+      ["ink", "subtle"],
+      ["ink-2", "canvas"],
+      ["ink-2", "surface"],
+      ["ink-2", "subtle"],
+      ["on-primary", "primary"],
+      ["on-primary", "primary-hover"],
+      ["link", "surface"],
+      ["link", "canvas"],
+      ["surface", "ink"],
+      ["ok-text", "ok-bg"],
+      ["ink", "ok-bg"],
+      ["warn-text", "warn-bg"],
+      ["ink", "warn-bg"],
+      ["warn-text", "subtle"],
+      ["miss-text", "miss-bg"],
+      ["miss-text", "surface"],
+      ["info-text", "info-bg"],
+    ];
+
+    for (const [fg, bg] of textPairs) {
+      assert.ok(tokens[fg] && tokens[bg], `${themeName}: missing ${fg}/${bg}`);
+      const ratio = contrast(tokens[fg], tokens[bg]);
+      assert.ok(
+        ratio >= 4.5,
+        `${themeName} ${fg} on ${bg} ratio ${ratio.toFixed(2)} < 4.5`,
+      );
+    }
+
+    const uiPairs: Array<[string, string]> = [
+      ["line-strong", "surface"],
+      ["line-strong", "canvas"],
+      ["ok-line", "ok-bg"],
+      ["warn-line", "warn-bg"],
+      ["ok-line", "surface"],
+      ["focus", "surface"],
+    ];
+
+    for (const [fg, bg] of uiPairs) {
+      assert.ok(tokens[fg] && tokens[bg], `${themeName}: missing ${fg}/${bg}`);
+      const ratio = contrast(tokens[fg], tokens[bg]);
+      assert.ok(
+        ratio >= 3.0,
+        `${themeName} ${fg} on ${bg} ratio ${ratio.toFixed(2)} < 3.0`,
+      );
+    }
+  }
+
+  // Verify dark status container borders meet >= 3:1 against dark surface.
+  for (const borderKey of ["ok-border", "warn-border", "miss-border", "info-border"]) {
+    const ratio = contrast(dark[borderKey], dark.surface);
+    assert.ok(
+      ratio >= 3.0,
+      `dark ${borderKey} on surface ratio ${ratio.toFixed(2)} < 3.0`,
+    );
+  }
 });
