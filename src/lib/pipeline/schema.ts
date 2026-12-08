@@ -1,18 +1,14 @@
 import { z } from "zod";
+import {
+  CANONICAL_DOMAIN_KEYS,
+  DECISION_IDS,
+  type CanonicalDomainKey,
+} from "./catalog.ts";
 import type { SmellCategory, SmellMatch } from "./smell-scanner.ts";
 
-export const BRIEF_DOMAIN_KEYS = [
-  "objectives",
-  "deliverables",
-  "features",
-  "content_ownership",
-  "timeline",
-  "budget_constraints",
-  "approver_roles",
-  "definition_of_done",
-] as const;
+export const BRIEF_DOMAIN_KEYS = CANONICAL_DOMAIN_KEYS;
 
-export type BriefDomainKey = (typeof BRIEF_DOMAIN_KEYS)[number];
+export type BriefDomainKey = CanonicalDomainKey;
 
 export interface BriefDomainMetadata {
   key: BriefDomainKey;
@@ -23,52 +19,52 @@ export interface BriefDomainMetadata {
 
 export const BRIEF_DOMAINS: readonly BriefDomainMetadata[] = [
   {
-    key: "objectives",
-    label: "Objectives",
-    description: "Core business goal, target audience, or problem solved.",
-    defaultPriority: "P1",
-  },
-  {
     key: "deliverables",
     label: "Deliverables",
-    description: "Concrete artifacts, pages, screens, or systems to ship.",
+    description: "What is being built, quantities (pages/screens), and delivery format.",
     defaultPriority: "P1",
   },
   {
     key: "features",
     label: "Features & Scope",
-    description: "Specific functional capabilities, integrations, and workflows.",
+    description: "Core functional capabilities, third-party integrations, and user roles.",
+    defaultPriority: "P1",
+  },
+  {
+    key: "content",
+    label: "Content",
+    description: "Who supplies text/copy, images/brand assets, and required languages.",
+    defaultPriority: "P1",
+  },
+  {
+    key: "audience_style",
+    label: "Audience & Style",
+    description: "Target audience, visual/brand references, and target devices/browsers.",
     defaultPriority: "P2",
   },
   {
-    key: "content_ownership",
-    label: "Content Ownership",
-    description: "Who supplies copy, branding, photography, data, or legal text.",
+    key: "technical",
+    label: "Technical Constraints",
+    description: "Platform/stack constraints, hosting/domain setup, and existing systems.",
     defaultPriority: "P2",
   },
   {
     key: "timeline",
     label: "Timeline & Milestones",
-    description: "Explicit launch target date, review checkpoints, or sprint cadence.",
+    description: "Concrete deadline dates and intermediate milestone review points.",
     defaultPriority: "P1",
   },
   {
-    key: "budget_constraints",
-    label: "Budget & Constraints",
-    description: "Pricing ceiling, billing model, hosting, or compliance constraints.",
+    key: "budget",
+    label: "Budget & Payment",
+    description: "Approved budget or rate ceiling and payment/billing terms.",
     defaultPriority: "P1",
   },
   {
-    key: "approver_roles",
-    label: "Approver Roles",
-    description: "Decision makers responsible for sign-off and feedback turnaround.",
+    key: "responsibilities_acceptance",
+    label: "Responsibilities & Acceptance",
+    description: "Approver roles, definition of done, revision rounds, and post-launch support.",
     defaultPriority: "P1",
-  },
-  {
-    key: "definition_of_done",
-    label: "Definition of Done",
-    description: "Measurable acceptance criteria, browser/QA targets, and handoff rules.",
-    defaultPriority: "P2",
   },
 ] as const;
 
@@ -91,28 +87,63 @@ export type VerificationMethod = z.infer<typeof VerificationMethodSchema>;
 export const QuestionPrioritySchema = z.enum(["P1", "P2"]);
 export type QuestionPriority = z.infer<typeof QuestionPrioritySchema>;
 
-/**
- * NOTE: `source_quote` is intentionally declared BEFORE `summary` / `ambiguity_reason`
- * so autoregressive structured-output generation grounds the quote before labeling it.
- */
-export const ConfirmedCandidateSchema = z.object({
-  source_quote: z.string().min(1),
-  domain: BriefDomainKeySchema,
-  summary: z.string().min(1),
-  deliverable_candidate: z.string().nullable().optional(),
-});
-export type ConfirmedCandidate = z.infer<typeof ConfirmedCandidateSchema>;
+export const DecisionIdSchema = z.enum(DECISION_IDS);
 
-export const UnclearCandidateSchema = z.object({
-  source_quote: z.string().min(1),
-  domain: BriefDomainKeySchema,
-  summary: z.string().min(1),
-  ambiguity_reason: z.string().min(1),
+export const ExtraItemTypeSchema = z.enum([
+  "deliverable",
+  "feature",
+  "constraint",
+  "date",
+  "responsibility",
+]);
+export type ExtraItemType = z.infer<typeof ExtraItemTypeSchema>;
+
+export const RawLlmDecisionSchema = z.object({
+  id: DecisionIdSchema,
+  settled: z.boolean(),
+  quote: z.string().nullable().default(null),
+  vague: z.boolean().default(false),
+  hedged: z.boolean().default(false),
+  conflict_quotes: z.array(z.string()).default([]),
 });
-export type UnclearCandidate = z.infer<typeof UnclearCandidateSchema>;
+
+export const LlmDecisionSchema = z.object({
+  id: DecisionIdSchema,
+  settled: z.boolean(),
+  quote: z.string().nullable(),
+  vague: z.boolean(),
+  hedged: z.boolean(),
+  conflict_quotes: z.array(z.string()),
+});
+export type LlmDecisionResult = z.infer<typeof LlmDecisionSchema>;
+
+export const LlmExtraItemSchema = z.object({
+  quote: z.string().min(1),
+  domain: BriefDomainKeySchema,
+  type: ExtraItemTypeSchema,
+});
+export type LlmExtraItem = z.infer<typeof LlmExtraItemSchema>;
+
+/**
+ * Permissive pre-normalization LLM output schema per docs/02_LLM_PROMPTS.md.
+ */
+export const RawLlmExtractionSchema = z.object({
+  decisions: z.array(RawLlmDecisionSchema),
+  extra_items: z.array(LlmExtraItemSchema).default([]),
+});
+export type RawLlmExtraction = z.infer<typeof RawLlmExtractionSchema>;
+
+/** Strict LLM extraction contract matching docs/02_LLM_PROMPTS.md. */
+export const LlmExtractionSchema = z.object({
+  decisions: z.array(LlmDecisionSchema),
+  extra_items: z.array(LlmExtraItemSchema),
+});
+export type LlmExtraction = z.infer<typeof LlmExtractionSchema>;
 
 export const MissingDecisionSchema = z.object({
   domain: BriefDomainKeySchema,
+  decision_id: DecisionIdSchema.optional(),
+  priority: QuestionPrioritySchema.optional(),
   topic: z.string().min(1),
   impact: z.string().min(1),
   downgraded_from_quote: z.string().optional(),
@@ -128,29 +159,9 @@ export const PrioritizedQuestionSchema = z.object({
 });
 export type PrioritizedQuestion = z.infer<typeof PrioritizedQuestionSchema>;
 
-/**
- * Permissive pre-normalization LLM output schema (used to parse raw LLM JSON
- * before clamping/padding questions into the strict 4-7 range).
- */
-export const RawLlmExtractionSchema = z.object({
-  confirmed_items: z.array(ConfirmedCandidateSchema),
-  unclear_items: z.array(UnclearCandidateSchema),
-  missing_decisions: z.array(MissingDecisionSchema),
-  prioritized_questions: z.array(PrioritizedQuestionSchema).min(1).max(12),
-});
-export type RawLlmExtraction = z.infer<typeof RawLlmExtractionSchema>;
-
-/** Strict LLM extraction contract enforcing 4-7 prioritized questions. */
-export const LlmExtractionSchema = z.object({
-  confirmed_items: z.array(ConfirmedCandidateSchema),
-  unclear_items: z.array(UnclearCandidateSchema),
-  missing_decisions: z.array(MissingDecisionSchema),
-  prioritized_questions: z.array(PrioritizedQuestionSchema).min(4).max(7),
-});
-export type LlmExtraction = z.infer<typeof LlmExtractionSchema>;
-
 export const VerifiedConfirmedItemSchema = z.object({
   id: z.string().min(1),
+  decision_id: DecisionIdSchema.optional(),
   source_quote: z.string().min(1),
   domain: BriefDomainKeySchema,
   summary: z.string().min(1),
@@ -165,6 +176,7 @@ export type VerifiedConfirmedItem = z.infer<typeof VerifiedConfirmedItemSchema>;
 
 export const VerifiedUnclearItemSchema = z.object({
   id: z.string().min(1),
+  decision_id: DecisionIdSchema.optional(),
   source_quote: z.string().min(1),
   domain: BriefDomainKeySchema,
   summary: z.string().min(1),
@@ -197,14 +209,14 @@ export type EditableBriefDomainEntry = z.infer<
 >;
 
 export const EditableBriefSchema = z.object({
-  objectives: EditableBriefDomainEntrySchema,
   deliverables: EditableBriefDomainEntrySchema,
   features: EditableBriefDomainEntrySchema,
-  content_ownership: EditableBriefDomainEntrySchema,
+  content: EditableBriefDomainEntrySchema,
+  audience_style: EditableBriefDomainEntrySchema,
+  technical: EditableBriefDomainEntrySchema,
   timeline: EditableBriefDomainEntrySchema,
-  budget_constraints: EditableBriefDomainEntrySchema,
-  approver_roles: EditableBriefDomainEntrySchema,
-  definition_of_done: EditableBriefDomainEntrySchema,
+  budget: EditableBriefDomainEntrySchema,
+  responsibilities_acceptance: EditableBriefDomainEntrySchema,
 });
 export type EditableBrief = z.infer<typeof EditableBriefSchema>;
 
@@ -276,6 +288,7 @@ const GEMINI_UNSUPPORTED_KEYS = new Set([
   "minLength",
   "maxLength",
   "pattern",
+  "default",
 ]);
 
 function stripUnsupportedGeminiSchemaKeys(node: unknown): unknown {
@@ -293,17 +306,19 @@ function stripUnsupportedGeminiSchemaKeys(node: unknown): unknown {
     cleaned[key] = stripUnsupportedGeminiSchemaKeys(value);
   }
 
-  // Enforce source_quote generation before labels in Gemini structured outputs.
+  // Enforce quote generation before ambiguity flags in Gemini structured outputs.
   if (
     cleaned.properties &&
     typeof cleaned.properties === "object" &&
     !Array.isArray(cleaned.properties)
   ) {
     const propKeys = Object.keys(cleaned.properties as Record<string, unknown>);
-    if (propKeys.includes("source_quote")) {
+    if (propKeys.includes("quote")) {
+      const prefix = ["id", "settled"].filter((k) => propKeys.includes(k));
       cleaned.propertyOrdering = [
-        "source_quote",
-        ...propKeys.filter((k) => k !== "source_quote"),
+        ...prefix,
+        "quote",
+        ...propKeys.filter((k) => k !== "quote" && !prefix.includes(k)),
       ];
     } else {
       cleaned.propertyOrdering = propKeys;
@@ -315,7 +330,7 @@ function stripUnsupportedGeminiSchemaKeys(node: unknown): unknown {
 
 /**
  * Generates a Gemini-compatible JSON Schema from LlmExtractionSchema with
- * `propertyOrdering` prioritizing `source_quote` first.
+ * `propertyOrdering` prioritizing `quote` before ambiguity flags.
  */
 export function buildGeminiExtractionJsonSchema(): Record<string, unknown> {
   const raw = z.toJSONSchema(LlmExtractionSchema, {
