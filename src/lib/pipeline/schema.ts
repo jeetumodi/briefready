@@ -87,6 +87,16 @@ export type VerificationMethod = z.infer<typeof VerificationMethodSchema>;
 export const QuestionPrioritySchema = z.enum(["P1", "P2"]);
 export type QuestionPriority = z.infer<typeof QuestionPrioritySchema>;
 
+export const SourceIdSchema = z.enum(["A", "B"]);
+export type SourceId = z.infer<typeof SourceIdSchema>;
+
+export const SourceDocumentSchema = z.object({
+  id: SourceIdSchema,
+  label: z.string().min(1),
+  text: z.string(),
+});
+export type SourceDocument = z.infer<typeof SourceDocumentSchema>;
+
 export const DecisionIdSchema = z.enum(DECISION_IDS);
 
 export const ExtraItemTypeSchema = z.enum([
@@ -102,6 +112,7 @@ export const RawLlmDecisionSchema = z.object({
   id: DecisionIdSchema,
   settled: z.boolean(),
   quote: z.string().nullable().default(null),
+  source_id: SourceIdSchema.optional(),
   vague: z.boolean().default(false),
   hedged: z.boolean().default(false),
   conflict_quotes: z.array(z.string()).default([]),
@@ -111,6 +122,7 @@ export const LlmDecisionSchema = z.object({
   id: DecisionIdSchema,
   settled: z.boolean(),
   quote: z.string().nullable(),
+  source_id: SourceIdSchema.optional(),
   vague: z.boolean(),
   hedged: z.boolean(),
   conflict_quotes: z.array(z.string()),
@@ -121,6 +133,7 @@ export const LlmExtraItemSchema = z.object({
   quote: z.string().min(1),
   domain: BriefDomainKeySchema,
   type: ExtraItemTypeSchema,
+  source_id: SourceIdSchema.optional(),
 });
 export type LlmExtraItem = z.infer<typeof LlmExtraItemSchema>;
 
@@ -163,6 +176,7 @@ export const VerifiedConfirmedItemSchema = z.object({
   id: z.string().min(1),
   decision_id: DecisionIdSchema.optional(),
   source_quote: z.string().min(1),
+  source_id: SourceIdSchema.optional(),
   domain: BriefDomainKeySchema,
   summary: z.string().min(1),
   deliverable_candidate: z.string().nullable().optional(),
@@ -171,6 +185,7 @@ export const VerifiedConfirmedItemSchema = z.object({
   verification_method: VerificationMethodSchema,
   similarity: z.number().min(0).max(1),
   needs_human_check: z.boolean(),
+  duplicate_span: z.boolean().optional(),
 });
 export type VerifiedConfirmedItem = z.infer<typeof VerifiedConfirmedItemSchema>;
 
@@ -178,6 +193,7 @@ export const VerifiedUnclearItemSchema = z.object({
   id: z.string().min(1),
   decision_id: DecisionIdSchema.optional(),
   source_quote: z.string().min(1),
+  source_id: SourceIdSchema.optional(),
   domain: BriefDomainKeySchema,
   summary: z.string().min(1),
   ambiguity_reason: z.string().min(1),
@@ -186,11 +202,13 @@ export const VerifiedUnclearItemSchema = z.object({
   verification_method: VerificationMethodSchema,
   similarity: z.number().min(0).max(1),
   needs_human_check: z.boolean(),
+  duplicate_span: z.boolean().optional(),
 });
 export type VerifiedUnclearItem = z.infer<typeof VerifiedUnclearItemSchema>;
 
 export const EvidenceQuoteRefSchema = z.object({
   quote: z.string().min(1),
+  source_id: SourceIdSchema.optional(),
   start: z.number().int().nonnegative(),
   end: z.number().int().positive(),
   needs_human_check: z.boolean(),
@@ -225,6 +243,7 @@ export const DeliverableChecklistItemSchema = z.object({
   title: z.string().min(1),
   done: z.boolean(),
   source_quote: z.string().min(1),
+  source_id: SourceIdSchema.optional(),
   start: z.number().int().nonnegative(),
   end: z.number().int().positive(),
   needs_human_check: z.boolean(),
@@ -232,6 +251,47 @@ export const DeliverableChecklistItemSchema = z.object({
 export type DeliverableChecklistItem = z.infer<
   typeof DeliverableChecklistItemSchema
 >;
+
+export const ClaimStatusSchema = z.enum(["confirmed", "unclear", "missing"]);
+export type ClaimStatus = z.infer<typeof ClaimStatusSchema>;
+
+export const ClaimMatchTypeSchema = z.enum(["exact", "normalized", "fuzzy"]);
+export type ClaimMatchType = z.infer<typeof ClaimMatchTypeSchema>;
+
+export const ClaimSchema = z.object({
+  id: z.string().min(1),
+  domain: BriefDomainKeySchema,
+  decisionId: DecisionIdSchema.optional(),
+  status: ClaimStatusSchema,
+  quote: z.string().optional(),
+  sourceId: SourceIdSchema.optional(),
+  start: z.number().int().nonnegative().optional(),
+  end: z.number().int().positive().optional(),
+  matchType: ClaimMatchTypeSchema.optional(),
+  duplicateSpan: z.boolean().optional(),
+  smellTags: z.array(z.string()),
+  reason: z.string(),
+  userOverridden: z.boolean().optional(),
+});
+export type Claim = z.infer<typeof ClaimSchema>;
+
+export const DiscardedQuoteSchema = z.object({
+  quote: z.string(),
+  why: z.string().min(1),
+  decisionId: DecisionIdSchema.optional(),
+  domain: BriefDomainKeySchema.optional(),
+  sourceId: SourceIdSchema.optional(),
+});
+export type DiscardedQuote = z.infer<typeof DiscardedQuoteSchema>;
+
+export const VerificationStatsSchema = z.object({
+  verified: z.number().int().nonnegative(),
+  discarded: z.number().int().nonnegative(),
+  exact: z.number().int().nonnegative(),
+  normalized: z.number().int().nonnegative(),
+  fuzzy: z.number().int().nonnegative(),
+});
+export type VerificationStats = z.infer<typeof VerificationStatsSchema>;
 
 const SmellCategorySchema = z.enum([
   "vague_adjective_adverb",
@@ -270,6 +330,9 @@ export type AnalysisMeta = z.infer<typeof AnalysisMetaSchema>;
 
 export const VerifiedAnalysisResultSchema = z.object({
   display_text: z.string().min(1),
+  claims: z.array(ClaimSchema),
+  discarded: z.array(DiscardedQuoteSchema),
+  stats: VerificationStatsSchema,
   confirmed_items: z.array(VerifiedConfirmedItemSchema),
   unclear_items: z.array(VerifiedUnclearItemSchema),
   missing_decisions: z.array(MissingDecisionSchema),

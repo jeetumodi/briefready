@@ -297,6 +297,7 @@ export function normalizeLlmExtraction(rawJsonText: string): LlmExtraction {
     id: d.id,
     settled: d.settled,
     quote: d.settled ? d.quote : null,
+    ...(d.source_id ? { source_id: d.source_id } : {}),
     vague: d.vague,
     hedged: d.hedged,
     conflict_quotes: d.conflict_quotes.filter((q) => q.trim().length > 0),

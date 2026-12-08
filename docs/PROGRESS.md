@@ -34,7 +34,7 @@
 
 ### Phase C: Optional Auth & Validation
 - [x] Supabase Auth (guest default, RLS history)
-- [x] Unit tests (13/13 passing via `npm test`)
+- [x] Unit tests (20/20 passing via `npm test`)
 - [ ] Deploy to Vercel Hobby (Free)
 - [ ] User feedback sessions (0/8 done)
 
@@ -42,7 +42,7 @@
 - [x] Improvement plan, pipeline spec, prompts, design system v2, test plan added to `/docs`
 - [x] Audit of current code vs spec (read-only)
 - [x] T1 Decision catalog + deterministic Missing logic
-- [ ] T2 Verifier hardening (normalized match, offset map, number check)
+- [x] T2 Verifier hardening (normalized match, offset map, number check)
 - [ ] T3 Ambiguity & Conflict Engine (I2)
 - [ ] T4 Template questions + brief assembler + readiness summary
 - [ ] T5 UI: Trust strip, mode banner, a11y tokens, responsive tabs
@@ -64,4 +64,5 @@
 | — | — | — | — | — |
 
 ## Changelog
+- 2026-12-08: Completed T2 verifier hardening (NFKC/lowercase normalized offset map with emoji + zero-width safety, 3–300 char bounds, token-window `>= 0.92` fuzzy matcher + number/date/currency guard, `claims`/`discarded`/`stats`, duplicate-span flagging, minimal two-source A/B verification; 20/20 tests passing).
 - 2026-12-08: Completed read-only audit and T1 (23-decision catalog, 8 canonical domain mapping, `{decisions, extra_items}` prompt/schema with 1 JSON repair attempt, deterministic Missing logic, 13/13 tests passing). Known local blocker: `next build` fails on Windows with `@tailwindcss/turbopack` `connect EACCES 127.0.0.1:57955`.

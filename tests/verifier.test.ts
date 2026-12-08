@@ -25,6 +25,7 @@ import { scanRequirementsSmells } from "../src/lib/pipeline/smell-scanner.ts";
 import {
   verifyAndAssemble,
   verifyQuoteSpan,
+  verifyQuoteSpanWithReason,
 } from "../src/lib/pipeline/span-verifier.ts";
 import {
   SaveBriefPayloadSchema,
@@ -828,4 +829,438 @@ test("11. Mocked LLM returning fabricated quotes in decisions and extra_items is
   assert.equal(verified.editable_brief.budget.value, UNRESOLVED_FALLBACK);
   assert.equal(verified.editable_brief.timeline.value, UNRESOLVED_FALLBACK);
   assert.equal(verified.editable_brief.technical.value, UNRESOLVED_FALLBACK);
+});
+
+test("12. T2: Exact, curly quotes, double spaces, line breaks, mixed case, and NFKC normalization", () => {
+  const raw =
+    "Need a 5-Page Website.\r\n“Budget   is $4,500”\r\nwith ﬁle upload and ５ templates.";
+
+  const exact = verifyQuoteSpan(raw, "5-Page Website");
+  assert.ok(exact);
+  assert.equal(exact.method, "exact");
+  assert.equal(raw.slice(exact.start, exact.end), "5-Page Website");
+
+  const curlyAndSpaces = verifyQuoteSpan(raw, '"budget is $4,500"');
+  assert.ok(curlyAndSpaces);
+  assert.equal(curlyAndSpaces.method, "normalized_exact");
+  assert.equal(
+    raw.slice(curlyAndSpaces.start, curlyAndSpaces.end),
+    "“Budget   is $4,500”",
+  );
+
+  const lineBreakAndMixedCase = verifyQuoteSpan(
+    raw,
+    "need a 5-page website. “budget is $4,500”",
+  );
+  assert.ok(lineBreakAndMixedCase);
+  assert.equal(lineBreakAndMixedCase.method, "normalized_exact");
+  assert.equal(
+    raw.slice(lineBreakAndMixedCase.start, lineBreakAndMixedCase.end),
+    "Need a 5-Page Website.\r\n“Budget   is $4,500”",
+  );
+
+  const nfkc = verifyQuoteSpan(raw, "with file upload and 5 templates");
+  assert.ok(nfkc);
+  assert.equal(nfkc.method, "normalized_exact");
+  assert.equal(
+    raw.slice(nfkc.start, nfkc.end),
+    "with ﬁle upload and ５ templates",
+  );
+});
+
+test("13. T2: Truncated quotes, paraphrases, and changed numbers/dates/currencies", () => {
+  const source =
+    "We will build 5 pages for our bakery website for $4,500 by June 15, 2027.";
+
+  // Faithful substring truncation succeeds via exact match.
+  const faithfulTrunc = verifyQuoteSpan(
+    source,
+    "5 pages for our bakery website",
+  );
+  assert.ok(faithfulTrunc);
+  assert.equal(faithfulTrunc.method, "exact");
+  assert.equal(
+    source.slice(faithfulTrunc.start, faithfulTrunc.end),
+    "5 pages for our bakery website",
+  );
+
+  // Unfaithful ellipsis truncation omitting middle/ending content is rejected.
+  assert.equal(
+    verifyQuoteSpan(source, "We will build 5 pages ... by June 15, 2027."),
+    null,
+  );
+  assert.equal(verifyQuoteSpan(source, "We will build 5..."), null);
+  assert.equal(verifyQuoteSpan(source, "for $4,5..."), null);
+
+  // Paraphrase is rejected.
+  assert.equal(
+    verifyQuoteSpan(
+      source,
+      "Create five web pages for our pastry shop by mid-June",
+    ),
+    null,
+  );
+
+  // Changed number ("5 pages" vs "6 pages") with >0.92 string similarity MUST be rejected.
+  const changedNum = verifyQuoteSpanWithReason(
+    source,
+    "We will build 6 pages for our bakery website for $4,500 by June 15, 2027.",
+  );
+  assert.equal(changedNum.match, null);
+  assert.ok(changedNum.reason?.toLowerCase().includes("number"));
+
+  // Changed currency symbol and changed month are rejected even at high char similarity.
+  assert.equal(
+    verifyQuoteSpan(
+      source,
+      "We will build 5 pages for our bakery website for €4,500 by June 15, 2027.",
+    ),
+    null,
+  );
+  assert.equal(
+    verifyQuoteSpan(
+      source,
+      "We will build 5 pages for our bakery website for $4,500 by July 15, 2027.",
+    ),
+    null,
+  );
+});
+
+test("14. T2: Empty, too-short (<3), and too-long (>300) quotes go to discarded and never claims", () => {
+  const longText = `${"a".repeat(310)} bakery website.`;
+  const extraction = normalizeLlmExtraction(
+    JSON.stringify({
+      decisions: [
+        {
+          id: "D1",
+          settled: true,
+          quote: "bakery website",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "D2",
+          settled: true,
+          quote: "5",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "F1",
+          settled: true,
+          quote: "  ab  ",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "F2",
+          settled: true,
+          quote: "   ",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "C1",
+          settled: true,
+          quote: "a".repeat(301),
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+      ],
+      extra_items: [
+        { quote: "xy", domain: "features", type: "feature" },
+        { quote: "a".repeat(305), domain: "technical", type: "constraint" },
+      ],
+    }),
+  );
+
+  const verified = verifyAndAssemble({
+    displayText: longText,
+    extraction,
+    smells: [],
+    provider: "gemini",
+    model: "gemini-2.5-flash",
+    strippedUnicodeTags: 0,
+    escapedDelimiters: 0,
+    latencyMs: 5,
+    warnings: [],
+  });
+
+  assert.equal(verified.claims.length, 1);
+  assert.equal(verified.claims[0].decisionId, "D1");
+  assert.equal(verified.discarded.length, 6);
+  assert.equal(verified.stats.verified, 1);
+  assert.equal(verified.stats.discarded, 6);
+  assert.equal(verified.meta.downgraded_count, 6);
+  assert.ok(verified.discarded.some((d) => d.why.includes("shorter than 3")));
+  assert.ok(verified.discarded.some((d) => d.why.includes("empty")));
+  assert.ok(verified.discarded.some((d) => d.why.includes("exceeds 300")));
+  assert.equal(verified.missing_decisions.length, 22);
+});
+
+test("15. T2: Duplicate span cited twice keeps both claims and flags them", () => {
+  const source = "We need a 5-page bakery website.";
+  const extraction = normalizeLlmExtraction(
+    JSON.stringify({
+      decisions: [
+        {
+          id: "D1",
+          settled: true,
+          quote: "5-page bakery website",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "D2",
+          settled: true,
+          quote: "5-page bakery website",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+      ],
+      extra_items: [],
+    }),
+  );
+
+  const verified = verifyAndAssemble({
+    displayText: source,
+    extraction,
+    smells: [],
+    provider: "gemini",
+    model: "gemini-2.5-flash",
+    strippedUnicodeTags: 0,
+    escapedDelimiters: 0,
+    latencyMs: 4,
+    warnings: [],
+  });
+
+  assert.equal(verified.claims.length, 2);
+  assert.equal(verified.confirmed_items.length, 2);
+  assert.equal(verified.claims[0].duplicateSpan, true);
+  assert.equal(verified.claims[1].duplicateSpan, true);
+  assert.equal(verified.confirmed_items[0].duplicate_span, true);
+  assert.equal(verified.confirmed_items[1].duplicate_span, true);
+  assert.ok(
+    verified.meta.warnings.some((w) => w.toLowerCase().includes("duplicate span")),
+  );
+});
+
+test("16. T2: Raw offsets stay exact with astral emojis and zero-width characters", () => {
+  const raw =
+    "🚀🔥 Build\u200B a 5-page\u200C site for 👨‍👩‍👧‍👦 teams\u2060\uFEFF by June\u200E 15, 2027.";
+
+  const extraction = normalizeLlmExtraction(
+    JSON.stringify({
+      decisions: [
+        {
+          id: "D1",
+          settled: true,
+          quote: "build a 5-page site for 👨‍👩‍👧‍👦 teams",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "L1",
+          settled: true,
+          quote: "by June 15, 2027",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+      ],
+      extra_items: [],
+    }),
+  );
+
+  const verified = verifyAndAssemble({
+    displayText: raw,
+    extraction,
+    smells: [],
+    provider: "gemini",
+    model: "gemini-2.5-flash",
+    strippedUnicodeTags: 0,
+    escapedDelimiters: 0,
+    latencyMs: 4,
+    warnings: [],
+  });
+
+  assert.equal(verified.claims.length, 2);
+  for (const claim of verified.claims) {
+    assert.ok(claim.start !== undefined && claim.end !== undefined);
+    assert.equal(raw.slice(claim.start, claim.end), claim.quote);
+  }
+  assert.equal(
+    verified.editable_brief.deliverables.value,
+    "Build\u200B a 5-page\u200C site for 👨‍👩‍👧‍👦 teams",
+  );
+  assert.equal(verified.editable_brief.timeline.value, "by June\u200E 15, 2027");
+});
+
+test("17. T2: Stats counts (exact, normalized, fuzzy) and source-substring replacement", () => {
+  const raw =
+    "Build a 5-page bakery site.\n“Budget   is $4,500” and responsive onboarding dashboard required.";
+
+  const extraction = normalizeLlmExtraction(
+    JSON.stringify({
+      decisions: [
+        {
+          id: "D1",
+          settled: true,
+          quote: "5-page bakery site",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "B1",
+          settled: true,
+          quote: '"budget is $4,500"',
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "F1",
+          settled: true,
+          // 1-char typo ("onbaording" vs "onboarding") -> fuzzy match, replaced by source text
+          quote: "responsive onbaording dashboard",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "R1",
+          settled: true,
+          quote: "Approved by CTO Jane Doe",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+      ],
+      extra_items: [],
+    }),
+  );
+
+  const verified = verifyAndAssemble({
+    displayText: raw,
+    extraction,
+    smells: [],
+    provider: "gemini",
+    model: "gemini-2.5-flash",
+    strippedUnicodeTags: 0,
+    escapedDelimiters: 0,
+    latencyMs: 7,
+    warnings: [],
+  });
+
+  assert.deepEqual(verified.stats, {
+    verified: 3,
+    discarded: 1,
+    exact: 1,
+    normalized: 1,
+    fuzzy: 1,
+  });
+
+  const featureClaim = verified.claims.find((c) => c.decisionId === "F1");
+  assert.equal(featureClaim?.matchType, "fuzzy");
+  // LLM typo must be replaced with the actual source substring.
+  assert.equal(featureClaim?.quote, "responsive onboarding dashboard");
+  assert.equal(
+    verified.editable_brief.features.value,
+    "responsive onboarding dashboard",
+  );
+});
+
+test("18. T2: Two sources (A request, B reply) verify each quote only against its own source", () => {
+  const sourceA = "We need a 5-page bakery website.";
+  const sourceB = "Our budget is $4,500 and launch is June 15, 2027.";
+
+  const extraction = normalizeLlmExtraction(
+    JSON.stringify({
+      decisions: [
+        {
+          id: "D1",
+          settled: true,
+          source_id: "A",
+          quote: "5-page bakery website",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "B1",
+          settled: true,
+          source_id: "B",
+          quote: "$4,500",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          // Quote exists in B, NOT in A -> must be rejected when citing source A
+          id: "L1",
+          settled: true,
+          source_id: "A",
+          quote: "June 15, 2027",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          // Quote exists in A, NOT in B -> must be rejected when citing source B
+          id: "D2",
+          settled: true,
+          source_id: "B",
+          quote: "5-page",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+      ],
+      extra_items: [],
+    }),
+  );
+
+  const verified = verifyAndAssemble({
+    displayText: sourceA,
+    sources: [
+      { id: "A", label: "Request", text: sourceA },
+      { id: "B", label: "Client reply", text: sourceB },
+    ],
+    extraction,
+    smells: [],
+    provider: "gemini",
+    model: "gemini-2.5-flash",
+    strippedUnicodeTags: 0,
+    escapedDelimiters: 0,
+    latencyMs: 5,
+    warnings: [],
+  });
+
+  assert.deepEqual(verified.stats, {
+    verified: 2,
+    discarded: 2,
+    exact: 2,
+    normalized: 0,
+    fuzzy: 0,
+  });
+
+  const d1 = verified.claims.find((c) => c.decisionId === "D1")!;
+  assert.equal(d1.sourceId, "A");
+  assert.equal(sourceA.slice(d1.start!, d1.end!), d1.quote);
+
+  const b1 = verified.claims.find((c) => c.decisionId === "B1")!;
+  assert.equal(b1.sourceId, "B");
+  assert.equal(sourceB.slice(b1.start!, b1.end!), b1.quote);
+
+  assert.equal(verified.discarded.length, 2);
+  assert.equal(verified.editable_brief.timeline.value, UNRESOLVED_FALLBACK);
 });

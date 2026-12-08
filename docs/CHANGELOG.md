@@ -3,6 +3,15 @@
 All notable changes to BriefReady are documented here for Round 2 and Round 3 judging verification.
 
 ## [Unreleased]
+### Added — 2026-12-08 (T2: Verifier Hardening & Two-Source Grounding)
+- Updated `src/lib/pipeline/schema.ts` with `SourceIdSchema` (`A` / `B`), `ClaimSchema`, `DiscardedQuoteSchema`, `VerificationStatsSchema`, `duplicate_span`, and `claims` / `discarded` / `stats` fields on `VerifiedAnalysisResultSchema`.
+- Hardened `src/lib/pipeline/span-verifier.ts`:
+  - Implemented `NFKC` + whitespace collapse + curly-quote/dash + lowercase + invisible character (`U+E0000–U+E007F`, zero-width, bidi) normalization with UTF-16 code-unit index mapping back to raw offsets (preserving astral emojis and zero-width offsets).
+  - Upgraded fuzzy fallback (`FUZZY_SIMILARITY_THRESHOLD = 0.92`) to token-window similarity (`>= 0.92`) plus exact number, date, and currency token checking (`"5 pages"` vs `"6 pages"` rejected).
+  - Enforced `< 3` and `> 300` character bounds via `verifyQuoteSpanWithReason`, pushing rejected items to `discarded` (never `claims`), replacing `editable_brief` and checklist text exclusively with verified source substrings, flagging duplicate spans (`duplicateSpan: true`), returning `{ verified, discarded, exact, normalized, fuzzy }` stats, and verifying `source_id` (`A` / `B`) quotes strictly against their own source.
+- Updated `src/lib/pipeline/llm-client.ts` (`normalizeLlmExtraction`) to preserve optional `source_id` on parsed decisions.
+- Expanded `tests/verifier.test.ts` to 20/20 passing tests covering exact/normalized/NFKC/case matching, truncated quotes, paraphrases, number/currency/date swaps, `< 3` / `> 300` char rejection, duplicate spans, emoji + zero-width offsets, stats, and two-source (`A`/`B`) verification.
+
 ### Added — 2026-12-08 (T1: Decision Catalog & Deterministic Missing Logic)
 - Added `src/lib/pipeline/catalog.ts` defining the 23-entry `DECISION_CATALOG` (`D1–D3`, `F1–F3`, `C1–C3`, `A1–A3`, `T1–T3`, `L1–L2`, `B1–B2`, `R1–R4`) with canonical domains, labels, descriptions, and `P1`/`P2` priorities.
 - Updated `src/lib/pipeline/schema.ts` to align the 8 canonical domain keys (`deliverables`, `features`, `content`, `audience_style`, `technical`, `timeline`, `budget`, `responsibilities_acceptance`) and adopt the `{ decisions[], extra_items[] }` LLM extraction contract with `quote`-first Gemini `propertyOrdering`.
