@@ -2128,6 +2128,34 @@ test("29. T6 Per-provider circuit breaker opens after 3 failures for 60s and ret
   assert.equal(probeAttempts, 2);
   assert.equal(recoveredOutcome.provider, "gemini");
   assert.equal(breaker.getStatus("gemini").state, "closed");
+
+  // Permanent 404 model_not_found error fails fast without retrying.
+  let modelNotFoundCalls = 0;
+  const freshBreaker = new ProviderCircuitBreaker();
+  const fastFailOutcome = await extractBriefSignals(
+    {
+      wrappedPrompt: hygiene.wrappedPrompt,
+      displayText: hygiene.displayText,
+      smells,
+    },
+    {
+      circuitBreaker: freshBreaker,
+      retryDelayMs: 0,
+      geminiClient: {
+        async generateJson() {
+          modelNotFoundCalls += 1;
+          throw new Error("404 NOT_FOUND: model_not_found");
+        },
+      },
+      groqClient: {
+        async generateJson() {
+          return groqValidResponse;
+        },
+      },
+    },
+  );
+  assert.equal(modelNotFoundCalls, 1);
+  assert.equal(fastFailOutcome.provider, "groq");
 });
 
 test("30. T6 buildHealthStatus reports {ok, providers:{gemini,groq}, mode} with zero secrets", () => {

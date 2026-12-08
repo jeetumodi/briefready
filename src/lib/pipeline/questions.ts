@@ -507,7 +507,7 @@ export async function polishQuestionsTone(
       if (geminiKey) {
         const ai = new GoogleGenAI({ apiKey: geminiKey });
         const resp = await ai.models.generateContent({
-          model: process.env.GEMINI_MODEL ?? "gemini-2.5-flash",
+          model: process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite",
           contents: userPayload,
           config: {
             systemInstruction: QUESTION_POLISH_SYSTEM_PROMPT,
@@ -521,7 +521,7 @@ export async function polishQuestionsTone(
         const groq = new Groq({ apiKey: groqKey });
         const completion = await groq.chat.completions.create(
           {
-            model: process.env.GROQ_MODEL ?? "llama-3.3-70b-versatile",
+            model: process.env.GROQ_MODEL ?? "openai/gpt-oss-120b",
             temperature: 0,
             response_format: { type: "json_object" },
             messages: [
