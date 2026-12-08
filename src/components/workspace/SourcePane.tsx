@@ -193,7 +193,7 @@ export function SourcePane({
           <span className="text-xs font-medium text-ink-2">
             Quick test samples:
           </span>
-          <span className="font-mono text-xs text-ink-2">
+          <span className="text-xs text-ink-2">
             Zero login required
           </span>
         </div>
@@ -210,7 +210,7 @@ export function SourcePane({
               className="inline-flex min-h-[28px] items-center gap-1.5 rounded border border-line bg-canvas px-2.5 py-1 text-xs font-medium text-ink hover:border-line-strong hover:bg-subtle disabled:bg-subtle disabled:text-ink-2"
             >
               <span>{sample.label}</span>
-              <span className="font-mono text-xs text-ink-2">
+              <span className="text-xs text-ink-2">
                 {sample.channelTag}
               </span>
             </button>
@@ -236,15 +236,15 @@ export function SourcePane({
               <div className="flex flex-wrap items-center gap-3">
                 <span className="inline-flex items-center gap-1.5 text-ink">
                   <span className="inline-block h-3 w-3 border-b-2 border-solid border-ok-line bg-ok-bg" />
-                  Confirmed Quote
+                  Confirmed quote
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-ink">
                   <span className="inline-block h-3 w-3 border-b-2 border-dashed border-warn-line bg-warn-bg" />
-                  Unclear / Smell
+                  Unclear phrase
                 </span>
               </div>
-              <span className="font-mono text-xs text-ink-2">
-                {smellCount} ISO 29148 smell{smellCount === 1 ? "" : "s"}
+              <span className="text-xs text-ink-2">
+                {smellCount} unclear term{smellCount === 1 ? "" : "s"} flagged
               </span>
             </div>
 
@@ -335,7 +335,7 @@ export function SourcePane({
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span
-                className={`font-mono text-xs ${
+                className={`text-xs ${
                   isOverLimit ? "font-semibold text-miss-text" : "text-ink-2"
                 }`}
               >

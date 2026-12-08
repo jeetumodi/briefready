@@ -114,8 +114,8 @@ export function AuthHistoryBar({
 
   if (!supabaseEnabled) {
     return (
-      <span className="rounded border border-line bg-subtle px-2.5 py-1 font-mono text-xs font-medium text-ink-2">
-        Guest Mode · Zero DB Writes
+      <span className="rounded border border-line bg-subtle px-2.5 py-1 text-xs font-medium text-ink-2">
+        Guest mode · Nothing saved
       </span>
     );
   }
@@ -229,8 +229,8 @@ export function AuthHistoryBar({
     <div className="relative flex flex-wrap items-center gap-2">
       {!user ? (
         <>
-          <span className="rounded border border-line bg-subtle px-2.5 py-1 font-mono text-xs font-medium text-ink-2">
-            Guest Mode
+          <span className="rounded border border-line bg-subtle px-2.5 py-1 text-xs font-medium text-ink-2">
+            Guest mode
           </span>
           <button
             type="button"
@@ -238,12 +238,12 @@ export function AuthHistoryBar({
             className="inline-flex min-h-[28px] items-center gap-1.5 rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:border-line-strong hover:bg-subtle"
           >
             <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
-            Sign in to Save History
+            Sign in to save history
           </button>
         </>
       ) : (
         <>
-          <span className="max-w-[180px] truncate rounded border border-ok-border bg-ok-bg px-2.5 py-1 font-mono text-xs font-medium text-ok-text">
+          <span className="max-w-[180px] truncate rounded border border-ok-border bg-ok-bg px-2.5 py-1 text-xs font-medium text-ok-text">
             {user.email ?? "Signed in"}
           </span>
 
@@ -388,10 +388,10 @@ export function AuthHistoryBar({
             <div className="flex items-center justify-between border-b border-line px-4 py-3">
               <div>
                 <h2 className="text-sm font-semibold text-ink">
-                  Saved Brief History
+                  Saved brief history
                 </h2>
-                <p className="font-mono text-xs text-ink-2">
-                  Protected by Supabase RLS (owner-only)
+                <p className="text-xs text-ink-2">
+                  Saved privately to your account
                 </p>
               </div>
               <button
@@ -445,7 +445,7 @@ export function AuthHistoryBar({
                         </button>
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs text-ink-2">
+                        <span className="text-xs text-ink-2">
                           {new Date(record.updated_at).toLocaleDateString(
                             "en-US",
                             {

@@ -34,7 +34,7 @@
 
 ### Phase C: Optional Auth & Validation
 - [x] Supabase Auth (guest default, RLS history)
-- [x] Unit tests (38/38 passing via `npm test`)
+- [x] Unit tests (39/39 passing via `npm test`)
 - [ ] Deploy to Vercel Hobby (Free)
 - [ ] User feedback sessions (0/8 done)
 
@@ -46,6 +46,7 @@
 - [ ] T3 Ambiguity & Conflict Engine (I2)
 - [x] T4 Template questions + brief assembler + readiness summary
 - [x] T5 UI: Trust strip, mode banner, a11y tokens, responsive tabs
+- [x] Simple-first UI simplification (§2, §4, §7 of `docs/07_UX_SIMPLIFICATION_AND_THEMING.md`)
 - [x] T6 Reliability: Upstash rate limit, circuit breaker, `/api/health`
 - [ ] T7 Client-Reply Loop (I3)
 - [ ] T8 Benchmark + red-team scripts
@@ -64,6 +65,7 @@
 | — | — | — | — | — |
 
 ## Changelog
+- 2026-12-08: Completed simple-first UI (`docs/07_UX_SIMPLIFICATION_AND_THEMING.md` §2, §4, §7): renamed jargon labels to plain language (`Review`, `Brief`, `Questions`, `Ask first`, `Ask later`, `Change status`, `Why?`, zero `P1`/`P2`/`RLS`/`LLM`/`ISO` UI text), added `SummaryCard` (`Verdict`, 8-area counts, `Scope risks not mentioned`, `Copy questions for client`, `Copy brief`), moved count badge to `Questions` tab only, refactored `Review` (`AuditPanel`) to an attention-sorted 8-area accordion + `Detailed` toggle + status filter/one-line help + dismissible first-time help banner, added `"Ask about this"` links on `To be confirmed` rows in `BriefEditor`, refactored `QuestionsPanel` to pre-checked `Ask first` and collapsed/unchecked `Ask later` compact cards with `"Why?"` disclosure + `"…"` overflow menu + sticky mobile `Copy message` + collapsible `Preview of message` with friendly intro, enforced sentence-case sans labels (`font-mono` strictly for quotes); zero `src/lib/pipeline/` changes; 39/39 tests passing.
 - 2026-12-08: Implemented Light/Dark/System theme system (`docs/07_UX_SIMPLIFICATION_AND_THEMING.md` §5): CSS variables + `@theme inline` mappings in `src/app/globals.css`, flash-free head script & `suppressHydrationWarning` in `src/app/layout.tsx` (`src/lib/theme.ts`), `ThemeToggle` (`Light | Dark | System` persisted via `briefready-theme` + live OS `matchMedia`), replaced all hard-coded component hex values with semantic tokens, verified WCAG AA contrast pairs in `docs/a11y-audit.md`, and tuned Groq `openai/gpt-oss-*` (`reasoning_effort: "low"`, `max_completion_tokens: 4096`) cutting sample latency to ~3.5s; 38/38 tests passing.
 - 2026-12-08: Completed §1–§3 question-logic and `deferred` smell fixes (`smell-scanner.ts`, `schema.ts`, `span-verifier.ts`, `llm-client.ts`, `questions.ts`): enforced `conflict > decision-specific > smell > generic` template priority, added `deferred` and `relative_date` smell categories with §3 open/delegated reasons, fixed `"pages TBD"` -> page count and `"ASAP"` -> date templates, kept content split (`C1` Ask first, `C2` & `C3` languages Ask later), bundled `"Before we start"` scope-risk question (when `T2`/`R3`/`R4` unsettled), enforced Ask first `<= 5 (+ bundled)`, Ask later `<= 7`, `<= 25` words per regular question, and typographic `“ ”` quotes, and added deterministic `getReadinessVerdict` (0 / 1–2 / 3+ open P1); 36/36 tests passing (no UI changes).
 - 2026-12-08: Completed T6 (SHA-256 hashed client IPs in `rate-limit.ts` with zero-dependency Upstash Redis REST sliding window + one-time startup warning fallback to `InMemoryRateLimiter`, per-provider `ProviderCircuitBreaker` in `circuit-breaker.ts` skipping open providers for 60s after 3 failures + single exponential-backoff retry in `llm-client.ts`, `GET /api/health` returning `{ ok, providers: { gemini, groq }, mode, rate_limit }` with no secrets, metadata-only `/api/analyze` logging, and live `/api/health` header mode badge in `BriefReadyWorkspace`; 32/32 tests passing).

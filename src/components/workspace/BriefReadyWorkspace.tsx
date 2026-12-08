@@ -6,7 +6,6 @@ import {
   ClipboardList,
   FileCheck2,
   FileText,
-  ListChecks,
   MessageSquareQuote,
   ShieldCheck,
 } from "lucide-react";
@@ -27,7 +26,12 @@ import {
 import type { SmellMatch } from "@/lib/pipeline/smell-scanner";
 import {
   computeReadinessSummary,
+  computeSummaryCardData,
   extractMissingDecisionsWithIds,
+  filterIncludedQuestions,
+  formatBriefAsPlainText,
+  formatQuestionsForCopy,
+  getDefaultExcludedQuestionIds,
   syncBriefAfterAuditChange,
   type SourceHighlightSpan,
   type UiDeliverableChecklistItem,
@@ -41,6 +45,7 @@ import { ModeBanner } from "./ModeBanner";
 import { QuestionsPanel } from "./QuestionsPanel";
 import { SourcePane } from "./SourcePane";
 import { StatusBadge } from "./StatusBadge";
+import { SummaryCard } from "./SummaryCard";
 import { ThemeToggle } from "./ThemeToggle";
 import { TrustStrip } from "./TrustStrip";
 
@@ -116,6 +121,10 @@ export function BriefReadyWorkspace() {
     null,
   );
   const [auditFocusSeq, setAuditFocusSeq] = useState(0);
+  const [questionFocusRequest, setQuestionFocusRequest] = useState<{
+    domain: BriefDomainKey;
+    seq: number;
+  } | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [lastAnalysisResult, setLastAnalysisResult] =
     useState<VerifiedAnalysisResult | null>(null);
@@ -139,10 +148,16 @@ export function BriefReadyWorkspace() {
     return () => controller.abort();
   }, []);
 
-  const readiness = useMemo(
+  const summaryData = useMemo(
     () =>
-      editableBrief ? computeReadinessSummary(editableBrief, questions) : null,
-    [editableBrief, questions],
+      editableBrief
+        ? computeSummaryCardData({
+            brief: editableBrief,
+            questions,
+            claims: lastAnalysisResult?.claims ?? [],
+          })
+        : null,
+    [editableBrief, questions, lastAnalysisResult],
   );
 
   const highlights: SourceHighlightSpan[] = useMemo(() => {
@@ -210,16 +225,19 @@ export function BriefReadyWorkspace() {
       setUserAddedDomains(new Set());
       setChecklist(result.deliverables_checklist);
       setQuestions(result.prioritized_questions);
-      setExcludedQuestionIds(new Set());
+      setExcludedQuestionIds(
+        getDefaultExcludedQuestionIds(result.prioritized_questions),
+      );
       setActiveHighlightId(
         result.confirmed_items[0]?.id ?? result.unclear_items[0]?.id ?? null,
       );
       setAuditFocusSeq(0);
+      setQuestionFocusRequest(null);
       setIsEditingInput(false);
       setActiveTab("audit");
       setMobileTab("audit");
       setLiveAnnouncement(
-        `Analysis complete. ${result.stats.verified} of ${result.stats.verified + result.stats.discarded} quotes verified. ${result.stats.discarded} discarded. ${nextReadiness.text}`,
+        `Analysis complete. ${result.stats.verified} quotes checked. ${nextReadiness.text}`,
       );
     } catch {
       const message =
@@ -262,6 +280,7 @@ export function BriefReadyWorkspace() {
     setExcludedQuestionIds(new Set());
     setActiveHighlightId(null);
     setAuditFocusSeq(0);
+    setQuestionFocusRequest(null);
     setMobileTab("source");
     setLiveAnnouncement("Workspace cleared.");
   }
@@ -619,6 +638,44 @@ export function BriefReadyWorkspace() {
     });
   }
 
+  function handleAskAboutDomain(domain: BriefDomainKey) {
+    setActiveTab("questions");
+    setMobileTab("questions");
+    setQuestionFocusRequest((prev) => ({
+      domain,
+      seq: (prev?.seq ?? 0) + 1,
+    }));
+  }
+
+  async function handleCopySummaryQuestions(): Promise<boolean> {
+    const sorted = [
+      ...questions.filter((q) => q.priority === "P1"),
+      ...questions.filter((q) => q.priority === "P2"),
+    ];
+    const included = filterIncludedQuestions(sorted, excludedQuestionIds);
+    if (included.length === 0) return false;
+    try {
+      await navigator.clipboard.writeText(
+        formatQuestionsForCopy(included, "email"),
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function handleCopySummaryBrief(): Promise<boolean> {
+    if (!editableBrief) return false;
+    try {
+      await navigator.clipboard.writeText(
+        formatBriefAsPlainText(editableBrief, checklist, questions),
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function handleLoadSavedBrief(record: SavedBriefRecord) {
     const analysis = record.analysis_json;
     setRawInput(record.raw_text);
@@ -636,11 +693,14 @@ export function BriefReadyWorkspace() {
     setUserAddedDomains(new Set());
     setChecklist(record.deliverables_json);
     setQuestions(record.questions_json);
-    setExcludedQuestionIds(new Set());
+    setExcludedQuestionIds(
+      getDefaultExcludedQuestionIds(record.questions_json),
+    );
     setActiveHighlightId(
       analysis.confirmed_items[0]?.id ?? analysis.unclear_items[0]?.id ?? null,
     );
     setAuditFocusSeq(0);
+    setQuestionFocusRequest(null);
     setIsEditingInput(false);
     setActiveTab("brief");
     setMobileTab("brief");
@@ -693,12 +753,12 @@ export function BriefReadyWorkspace() {
                 <h1 className="text-base font-bold tracking-tight text-ink">
                   BriefReady
                 </h1>
-                <span className="rounded border border-line bg-subtle px-1.5 py-0.5 font-mono text-xs font-medium text-ink-2">
-                  Project Brief Review
+                <span className="rounded border border-line bg-subtle px-1.5 py-0.5 text-xs font-medium text-ink-2">
+                  Project brief review
                 </span>
               </div>
               <p className="text-xs text-ink-2">
-                Evidence-grounded brief auditor · Zero silent assumptions
+                Clear project briefs grounded in the client&apos;s message
               </p>
             </div>
           </div>
@@ -729,7 +789,7 @@ export function BriefReadyWorkspace() {
 
             {analysisMeta ? (
               <>
-                <span className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-line bg-canvas px-2.5 py-1 font-mono text-xs text-ink">
+                <span className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-line bg-canvas px-2.5 py-1 text-xs text-ink">
                   <ShieldCheck
                     className="h-3.5 w-3.5 text-ok-line"
                     aria-hidden="true"
@@ -737,15 +797,15 @@ export function BriefReadyWorkspace() {
                   {formatProviderLabel(analysisMeta)} · {analysisMeta.latency_ms}ms
                 </span>
                 {analysisMeta.downgraded_count > 0 && (
-                  <span className="inline-flex min-h-[32px] items-center rounded border border-miss-border bg-miss-bg px-2.5 py-1 font-mono text-xs font-medium text-miss-text">
-                    {analysisMeta.downgraded_count} unverified claim
-                    {analysisMeta.downgraded_count === 1 ? "" : "s"} downgraded
+                  <span className="inline-flex min-h-[32px] items-center rounded border border-miss-border bg-miss-bg px-2.5 py-1 text-xs font-medium text-miss-text">
+                    {analysisMeta.downgraded_count} AI suggestion
+                    {analysisMeta.downgraded_count === 1 ? "" : "s"} removed
                   </span>
                 )}
               </>
             ) : (
               healthStatus && (
-                <span className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-line bg-canvas px-2.5 py-1 font-mono text-xs text-ink">
+                <span className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-line bg-canvas px-2.5 py-1 text-xs text-ink">
                   <ShieldCheck
                     className="h-3.5 w-3.5 text-ok-line"
                     aria-hidden="true"
@@ -765,9 +825,7 @@ export function BriefReadyWorkspace() {
         </div>
       </header>
 
-      {hasResults && readiness && (
-        <TrustStrip stats={trustStats} readiness={readiness} />
-      )}
+      {hasResults && <TrustStrip stats={trustStats} />}
 
       {/* Main Split-Pane Workspace */}
       <main
@@ -805,7 +863,7 @@ export function BriefReadyWorkspace() {
             }`}
           >
             <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Audit</span>
+            <span>Review</span>
           </button>
 
           <button
@@ -840,6 +898,17 @@ export function BriefReadyWorkspace() {
           >
             <MessageSquareQuote className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Questions</span>
+            {hasResults && (
+              <span
+                className={`rounded px-1.5 py-0.5 text-xs ${
+                  mobileTab === "questions"
+                    ? "bg-primary-hover text-on-primary"
+                    : "bg-subtle text-ink"
+                }`}
+              >
+                {questions.length}
+              </span>
+            )}
           </button>
         </nav>
 
@@ -867,7 +936,7 @@ export function BriefReadyWorkspace() {
           />
         </div>
 
-        {/* Right Pane: Audit | Confirmed-Only Brief | P1/P2 Questions */}
+        {/* Right Pane: Review | Brief | Questions */}
         <div
           className={`${
             mobileTab === "source" ? "hidden" : "flex"
@@ -875,39 +944,40 @@ export function BriefReadyWorkspace() {
         >
           {!hasResults ? (
             <section
-              aria-label="Verify-Before-Write pipeline overview"
+              aria-label="Project brief check overview"
               className="rounded-md border border-line bg-surface p-6"
             >
               <h2 className="text-base font-semibold text-ink">
-                Verify-Before-Write Brief Audit
+                Turn a messy client message into a clear brief
               </h2>
               <p className="mt-1 text-sm text-ink-2">
-                Paste an unstructured client email, DM, or Slack thread on the
-                left—or choose a quick sample—to separate hard evidence from
-                ambiguity.
+                Paste a client email, message, or note on the left — or pick a
+                quick sample — to see what is clear, what is unclear, and what
+                to ask next.
               </p>
 
               <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div className="rounded border border-line bg-canvas p-3.5">
                   <StatusBadge status="Confirmed" compact />
                   <p className="mt-2 text-xs leading-relaxed text-ink-2">
-                    Mechanically verified verbatim substring match in the source
-                    request. Allowed into the editable brief.
+                    The client clearly said this. Checked word-for-word against
+                    their message.
                   </p>
                 </div>
                 <div className="rounded border border-line bg-canvas p-3.5">
                   <StatusBadge status="Unclear" compact />
                   <p className="mt-2 text-xs leading-relaxed text-ink-2">
-                    Subjective terms (&ldquo;modern&rdquo;, &ldquo;quickly&rdquo;,
-                    &ldquo;if possible&rdquo;) flagged by our ISO 29148 smell
-                    scanner.
+                    Could be read more than one way (such as{" "}
+                    <span className="font-mono">“modern”</span>,{" "}
+                    <span className="font-mono">“quickly”</span>,{" "}
+                    <span className="font-mono">“if possible”</span>).
                   </p>
                 </div>
                 <div className="rounded border border-line bg-canvas p-3.5">
                   <StatusBadge status="Missing" compact />
                   <p className="mt-2 text-xs leading-relaxed text-ink-2">
-                    Unstated domains or downgraded unverified quotes. Locked to{" "}
-                    <span className="font-mono text-ink">
+                    Not mentioned by the client. Kept as{" "}
+                    <span className="font-semibold text-ink">
                       {UNRESOLVED_FALLBACK}
                     </span>
                     .
@@ -917,15 +987,24 @@ export function BriefReadyWorkspace() {
 
               <div className="mt-5 rounded border border-line bg-subtle p-3.5 text-xs text-ink-2">
                 <strong className="font-semibold text-ink">
-                  Pipeline execution order:
+                  No guessing:
                 </strong>{" "}
-                <span className="font-mono">
-                  hygiene.ts → smell-scanner.ts → llm-client.ts → span-verifier.ts
-                </span>
+                Nothing becomes Confirmed unless an exact quote matches the
+                client&apos;s message. Unanswered questions stay highlighted so
+                you can ask before giving a quote.
               </div>
             </section>
           ) : (
             <>
+              {summaryData && editableBrief && (
+                <SummaryCard
+                  data={summaryData}
+                  hasQuestions={questions.length > 0}
+                  onCopyQuestions={handleCopySummaryQuestions}
+                  onCopyBrief={handleCopySummaryBrief}
+                />
+              )}
+
               {/* Workspace Tab Bar (Desktop >= 1024px) */}
               <nav
                 aria-label="Workspace output views"
@@ -944,18 +1023,7 @@ export function BriefReadyWorkspace() {
                   }`}
                 >
                   <ClipboardList className="h-4 w-4" aria-hidden="true" />
-                  <span>Three-State Audit</span>
-                  <span
-                    className={`rounded px-1.5 py-0.5 font-mono text-xs ${
-                      activeTab === "audit"
-                        ? "bg-primary-hover text-on-primary"
-                        : "bg-subtle text-ink"
-                    }`}
-                  >
-                    {confirmedItems.length +
-                      unclearItems.length +
-                      missingDecisions.length}
-                  </span>
+                  <span>Review</span>
                 </button>
 
                 <button
@@ -971,23 +1039,7 @@ export function BriefReadyWorkspace() {
                   }`}
                 >
                   <CheckSquare className="h-4 w-4" aria-hidden="true" />
-                  <span>Confirmed-Only Brief</span>
-                  <span
-                    className={`rounded px-1.5 py-0.5 font-mono text-xs ${
-                      activeTab === "brief"
-                        ? "bg-primary-hover text-on-primary"
-                        : "bg-subtle text-ink"
-                    }`}
-                  >
-                    {confirmedItems.length > 0 ? (
-                      <span className="inline-flex items-center gap-1">
-                        <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
-                        {checklist.length}
-                      </span>
-                    ) : (
-                      "8 domains"
-                    )}
-                  </span>
+                  <span>Brief</span>
                 </button>
 
                 <button
@@ -1003,9 +1055,9 @@ export function BriefReadyWorkspace() {
                   }`}
                 >
                   <MessageSquareQuote className="h-4 w-4" aria-hidden="true" />
-                  <span>Client Questions</span>
+                  <span>Questions</span>
                   <span
-                    className={`rounded px-1.5 py-0.5 font-mono text-xs ${
+                    className={`rounded px-1.5 py-0.5 text-xs ${
                       activeTab === "questions"
                         ? "bg-primary-hover text-on-primary"
                         : "bg-subtle text-ink"
@@ -1032,6 +1084,7 @@ export function BriefReadyWorkspace() {
                   unclearItems={unclearItems}
                   missingDecisions={missingDecisions}
                   smellMatches={smellMatches}
+                  editableBrief={editableBrief ?? undefined}
                   activeHighlightId={activeHighlightId}
                   focusRequestSeq={auditFocusSeq}
                   onSelectHighlight={(id) => handleSelectHighlight(id, false)}
@@ -1052,6 +1105,7 @@ export function BriefReadyWorkspace() {
                   onAddDeliverable={handleAddDeliverable}
                   onDeleteDeliverable={handleDeleteDeliverable}
                   onSelectEvidenceByStart={handleSelectEvidenceByStart}
+                  onAskAboutDomain={handleAskAboutDomain}
                 />
               )}
 
@@ -1059,6 +1113,7 @@ export function BriefReadyWorkspace() {
                 <QuestionsPanel
                   questions={questions}
                   excludedQuestionIds={excludedQuestionIds}
+                  focusDomainRequest={questionFocusRequest}
                   onToggleIncludeQuestion={handleToggleIncludeQuestion}
                   onUpdateQuestion={handleUpdateQuestion}
                   onAddQuestion={handleAddQuestion}

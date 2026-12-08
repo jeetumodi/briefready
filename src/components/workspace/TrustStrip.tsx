@@ -3,21 +3,16 @@
 import { useState } from "react";
 import { Info, ShieldCheck, X } from "lucide-react";
 import type { VerificationStats } from "@/lib/pipeline/schema";
-import {
-  formatTrustStripSummary,
-  type ReadinessSummary,
-} from "@/lib/workspace-helpers";
+import { formatTrustStripSummary } from "@/lib/workspace-helpers";
 
 interface TrustStripProps {
   stats: VerificationStats;
-  readiness: ReadinessSummary;
 }
 
-export function TrustStrip({ stats, readiness }: TrustStripProps) {
+export function TrustStrip({ stats }: TrustStripProps) {
   const [showInfo, setShowInfo] = useState(false);
   const { summaryLine, discardedNotice } = formatTrustStripSummary({
     stats,
-    readiness,
   });
 
   return (
@@ -32,7 +27,7 @@ export function TrustStrip({ stats, readiness }: TrustStripProps) {
               className="h-4 w-4 shrink-0 text-ok-line"
               aria-hidden="true"
             />
-            <span className="font-mono font-medium">{summaryLine}</span>
+            <span className="font-medium">{summaryLine}</span>
           </div>
 
           <button
@@ -43,7 +38,7 @@ export function TrustStrip({ stats, readiness }: TrustStripProps) {
             className="inline-flex min-h-[28px] items-center gap-1 rounded border border-line bg-canvas px-2.5 py-1 text-xs font-medium text-ink hover:border-line-strong hover:bg-subtle"
           >
             <Info className="h-3.5 w-3.5 text-link" aria-hidden="true" />
-            <span>What does verified mean?</span>
+            <span>How quotes are checked</span>
           </button>
         </div>
 
@@ -64,7 +59,7 @@ export function TrustStrip({ stats, readiness }: TrustStripProps) {
               normalized, {stats.fuzzy} fuzzy). Any suggestion not found
               verbatim—or whose numbers, dates, or currencies differ—is
               discarded and marked{" "}
-              <span className="font-mono font-semibold">To be confirmed</span>.
+              <span className="font-semibold">To be confirmed</span>.
             </p>
             <button
               type="button"

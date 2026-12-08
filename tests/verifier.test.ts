@@ -59,14 +59,17 @@ import {
 } from "../src/lib/theme.ts";
 import {
   BRIEF_HEADER_DISCLAIMER,
+  FRIENDLY_QUESTIONS_INTRO,
   buildHighlightAriaLabel,
   buildSourceHighlightSegments,
   computeReadinessSummary,
+  computeSummaryCardData,
   filterIncludedQuestions,
   formatBriefAsMarkdown,
   formatBriefAsPlainText,
   formatQuestionsForCopy,
   formatTrustStripSummary,
+  getDefaultExcludedQuestionIds,
   getModeBannerInfo,
   syncBriefAfterAuditChange,
 } from "../src/lib/workspace-helpers.ts";
@@ -496,8 +499,9 @@ test("6. Workspace highlight segmentation, synthetic samples, and Markdown/Email
   assert.ok(md.includes(UNRESOLVED_FALLBACK));
 
   const email = formatQuestionsForCopy(verified.prioritized_questions, "email");
-  assert.ok(email.includes("Priority 1"));
-  assert.ok(email.includes("Priority 2"));
+  assert.ok(email.includes(FRIENDLY_QUESTIONS_INTRO));
+  assert.ok(email.includes("Ask first"));
+  assert.ok(email.includes("Ask later"));
 });
 
 test("7. Opt-in Supabase config fallback and saved-brief Zod contracts", () => {
@@ -1698,7 +1702,7 @@ test("22. T4: Brief assembler §7 formatting, Unclear beats Confirmed, (TBC) che
     assembled.editable_brief,
     sampleQuestions,
   );
-  assert.equal(readiness.text, "1 of 8 domains confirmed. 2 P1 questions open.");
+  assert.equal(readiness.text, "1 of 8 areas confirmed. 2 things to ask first.");
 
   const md = formatBriefAsMarkdown(
     assembled.editable_brief,
@@ -1706,7 +1710,7 @@ test("22. T4: Brief assembler §7 formatting, Unclear beats Confirmed, (TBC) che
     sampleQuestions,
   );
   assert.ok(md.includes(BRIEF_HEADER_DISCLAIMER));
-  assert.ok(md.includes("1 of 8 domains confirmed. 2 P1 questions open."));
+  assert.ok(md.includes("1 of 8 areas confirmed. 2 things to ask first."));
   assert.ok(md.includes('- Budget & Payment: "$4,500" [A:10–16]'));
   assert.ok(md.includes('**To be confirmed** (client said "a few pages"'));
   assert.ok(md.includes("- [ ] (TBC) Stripe if possible"));
@@ -1794,45 +1798,31 @@ test("23. T4: User edits and User-added promotions persist across audit sync wit
 test("24. T5 TrustStrip summary and ModeBanner copy formatting", () => {
   const withDiscarded = formatTrustStripSummary({
     stats: { verified: 7, discarded: 2, exact: 5, normalized: 2, fuzzy: 0 },
-    readiness: {
-      confirmedDomains: 4,
-      totalDomains: 8,
-      openP1Questions: 3,
-      text: "4 of 8 domains confirmed. 3 P1 questions open.",
-    },
   });
   assert.equal(
     withDiscarded.summaryLine,
-    "7 of 9 quotes verified · 2 discarded · 4/8 domains confirmed · 3 P1 questions open",
+    "7 of 9 quotes matched the client's message · 2 removed",
   );
   assert.equal(
     withDiscarded.discardedNotice,
-    "2 AI suggestions were removed because they could not be found in your text.",
+    "2 AI suggestions were removed because they weren't found in the client's message.",
   );
 
   const singularDiscarded = formatTrustStripSummary({
     stats: { verified: 3, discarded: 1, exact: 3, normalized: 0, fuzzy: 0 },
-    readiness: {
-      confirmedDomains: 2,
-      totalDomains: 8,
-      openP1Questions: 5,
-      text: "2 of 8 domains confirmed. 5 P1 questions open.",
-    },
   });
   assert.equal(
     singularDiscarded.discardedNotice,
-    "1 AI suggestion was removed because it could not be found in your text.",
+    "1 AI suggestion was removed because it wasn't found in the client's message.",
   );
 
   const noneDiscarded = formatTrustStripSummary({
     stats: { verified: 6, discarded: 0, exact: 6, normalized: 0, fuzzy: 0 },
-    readiness: {
-      confirmedDomains: 5,
-      totalDomains: 8,
-      openP1Questions: 1,
-      text: "5 of 8 domains confirmed. 1 P1 question open.",
-    },
   });
+  assert.equal(
+    noneDiscarded.summaryLine,
+    "All 6 quotes checked against the client's message",
+  );
   assert.equal(noneDiscarded.discardedNotice, null);
 
   assert.equal(
@@ -1845,7 +1835,7 @@ test("24. T5 TrustStrip summary and ModeBanner copy formatting", () => {
       escaped_delimiters: 0,
       warnings: [],
     })?.message,
-    "Offline mode: AI quota reached. Results are simpler but still verified.",
+    "Offline mode: AI quota reached. Results are simpler, and every quote is still checked against the client's message.",
   );
   assert.ok(
     getModeBannerInfo({
@@ -1856,7 +1846,7 @@ test("24. T5 TrustStrip summary and ModeBanner copy formatting", () => {
       stripped_unicode_tags: 0,
       escaped_delimiters: 0,
       warnings: [],
-    })?.message.includes("Failover mode"),
+    })?.message.includes("Backup mode"),
   );
   assert.equal(
     getModeBannerInfo({
@@ -2731,4 +2721,132 @@ test("36. §5 Light and Dark CSS variables satisfy WCAG 2.2 AA contrast (>=4.5:1
       `dark ${borderKey} on surface ratio ${ratio.toFixed(2)} < 3.0`,
     );
   }
+});
+
+test("37. §2/§4 Simple-first UI helpers, pre-checked Ask first / unchecked Ask later, SummaryCard data, and jargon-free components", () => {
+  const assembled = assembleBriefFromAudit({
+    confirmedItems: [
+      {
+        id: "c-budget",
+        source_quote: "$5,000 fixed",
+        domain: "budget",
+        summary: "$5,000 fixed",
+        deliverable_candidate: null,
+        start: 0,
+        end: 12,
+        verification_method: "exact",
+        similarity: 1,
+        needs_human_check: false,
+      },
+    ],
+    unclearItems: [
+      {
+        id: "u-timeline",
+        source_quote: "ASAP",
+        domain: "timeline",
+        summary: "Client asked for ASAP",
+        ambiguity_reason: "Relative timeframe",
+        start: 13,
+        end: 17,
+        verification_method: "exact",
+        similarity: 1,
+        needs_human_check: false,
+      },
+    ],
+  });
+
+  const testQuestions = [
+    {
+      id: "q-p1",
+      priority: "P1" as const,
+      domain: "timeline" as const,
+      question: "What calendar launch date do you need?",
+      rationale: "Needed to plan milestones.",
+    },
+    {
+      id: "q-p2",
+      priority: "P2" as const,
+      domain: "content" as const,
+      question: "Do you already have a logo and brand colours?",
+      rationale: "Shapes design work.",
+    },
+  ];
+
+  // Ask first pre-checked, Ask later unchecked by default.
+  const excluded = getDefaultExcludedQuestionIds(testQuestions);
+  assert.equal(excluded.has("q-p1"), false);
+  assert.equal(excluded.has("q-p2"), true);
+
+  // Summary card counts reflect the 8 project areas and track unmentioned scope risks.
+  const summary = computeSummaryCardData({
+    brief: assembled.editable_brief,
+    questions: testQuestions,
+    claims: [],
+  });
+  assert.equal(summary.areaCounts.total, 8);
+  assert.equal(
+    summary.areaCounts.confirmed +
+      summary.areaCounts.unclear +
+      summary.areaCounts.missing,
+    8,
+  );
+  assert.equal(summary.askFirstCount, 1);
+  assert.equal(summary.askLaterCount, 1);
+  assert.equal(summary.verdict, "Almost ready");
+  assert.ok(summary.scopeRisksNotMentioned.includes("Hosting"));
+  assert.ok(summary.scopeRisksNotMentioned.includes("Revisions"));
+  assert.ok(summary.scopeRisksNotMentioned.includes("Text/copy"));
+  assert.ok(summary.scopeRisksNotMentioned.includes("Post-launch updates"));
+
+  // Friendly intro line appears in copied questions.
+  const chatMsg = formatQuestionsForCopy(
+    filterIncludedQuestions(testQuestions, excluded),
+    "chat",
+  );
+  assert.ok(chatMsg.startsWith(FRIENDLY_QUESTIONS_INTRO));
+  assert.ok(chatMsg.includes("Ask first"));
+  assert.ok(!chatMsg.includes("Do you already have a logo and brand colours?"));
+
+  // Verify UI component sources contain zero jargon acronyms and all §4 disclosures/links exist.
+  const uiFiles = [
+    "src/components/workspace/SummaryCard.tsx",
+    "src/components/workspace/AuditPanel.tsx",
+    "src/components/workspace/BriefEditor.tsx",
+    "src/components/workspace/QuestionsPanel.tsx",
+    "src/components/workspace/StatusBadge.tsx",
+    "src/components/workspace/TrustStrip.tsx",
+    "src/components/workspace/SourcePane.tsx",
+    "src/components/workspace/AuthHistoryBar.tsx",
+    "src/components/workspace/BriefReadyWorkspace.tsx",
+  ];
+  const forbiddenUiCopy =
+    /P1 Blocker|P2 Scope|Three-State Audit|Confirmed-Only Brief|Client Questions|ISO 29148|ISO\/IEC\/IEEE|Supabase RLS|Zero DB Writes/;
+  for (const rel of uiFiles) {
+    const src = fs.readFileSync(path.resolve(rel), "utf8");
+    const hit = forbiddenUiCopy.exec(src);
+    assert.equal(hit, null, `Unexpected jargon "${hit?.[0]}" in ${rel}`);
+  }
+
+  const auditSrc = fs
+    .readFileSync(path.resolve("src/components/workspace/AuditPanel.tsx"), "utf8")
+    .replace(/\s+/g, " ");
+  assert.ok(auditSrc.includes("Green = client was clear. Yellow = could mean different things. Red = not mentioned. Start with the questions."));
+  assert.ok(auditSrc.includes("Change status"));
+  assert.ok(auditSrc.includes("Detailed"));
+
+  const briefSrc = fs.readFileSync(
+    path.resolve("src/components/workspace/BriefEditor.tsx"),
+    "utf8",
+  );
+  assert.ok(briefSrc.includes("Ask about this"));
+
+  const questionsSrc = fs.readFileSync(
+    path.resolve("src/components/workspace/QuestionsPanel.tsx"),
+    "utf8",
+  );
+  assert.ok(questionsSrc.includes("Ask first"));
+  assert.ok(questionsSrc.includes("Ask later"));
+  assert.ok(questionsSrc.includes("Why?"));
+  assert.ok(questionsSrc.includes("Preview of message"));
+  assert.ok(questionsSrc.includes("Move to Ask later"));
 });

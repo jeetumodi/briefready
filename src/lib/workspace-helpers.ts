@@ -1,8 +1,13 @@
 import { UNRESOLVED_FALLBACK } from "./pipeline/hygiene.ts";
 import {
+  getReadinessVerdict,
+  type ReadinessVerdictLabel,
+} from "./pipeline/questions.ts";
+import {
   BRIEF_DOMAINS,
   BRIEF_DOMAIN_MAP,
   type BriefDomainKey,
+  type Claim,
   type DeliverableChecklistItem,
   type EditableBrief,
   type MissingDecision,
@@ -130,7 +135,7 @@ export interface UiMissingDecision extends MissingDecision {
 }
 
 export const BRIEF_HEADER_DISCLAIMER =
-  "Draft: contains only client-stated details. Unconfirmed items are marked To be confirmed.";
+  "Draft brief. Only what the client said. Anything else says To be confirmed.";
 
 export interface ReadinessSummary {
   confirmedDomains: number;
@@ -152,7 +157,74 @@ export function computeReadinessSummary(
     confirmedDomains,
     totalDomains,
     openP1Questions,
-    text: `${confirmedDomains} of ${totalDomains} domains confirmed. ${openP1Questions} P1 question${openP1Questions === 1 ? "" : "s"} open.`,
+    text: `${confirmedDomains} of ${totalDomains} areas confirmed. ${openP1Questions} ${openP1Questions === 1 ? "thing" : "things"} to ask first.`,
+  };
+}
+
+export interface SummaryCardData {
+  verdict: ReadinessVerdictLabel;
+  askFirstCount: number;
+  askLaterCount: number;
+  areaCounts: {
+    confirmed: number;
+    unclear: number;
+    missing: number;
+    total: number;
+  };
+  scopeRisksNotMentioned: string[];
+}
+
+const TRACKED_SCOPE_RISKS: ReadonlyArray<{
+  id: "T2" | "R3" | "C1" | "R4";
+  domain: BriefDomainKey;
+  label: string;
+}> = [
+  { id: "T2", domain: "technical", label: "Hosting" },
+  { id: "R3", domain: "responsibilities_acceptance", label: "Revisions" },
+  { id: "C1", domain: "content", label: "Text/copy" },
+  { id: "R4", domain: "responsibilities_acceptance", label: "Post-launch updates" },
+];
+
+export function computeSummaryCardData(params: {
+  brief: EditableBrief;
+  questions: PrioritizedQuestion[];
+  claims: Claim[];
+}): SummaryCardData {
+  let confirmed = 0;
+  let unclear = 0;
+  let missing = 0;
+
+  for (const meta of BRIEF_DOMAINS) {
+    const status = params.brief[meta.key].status;
+    if (status === "Confirmed") confirmed += 1;
+    else if (status === "Unclear") unclear += 1;
+    else missing += 1;
+  }
+
+  const askFirstCount = params.questions.filter((q) => q.priority === "P1").length;
+  const askLaterCount = params.questions.filter((q) => q.priority === "P2").length;
+
+  const scopeRisksNotMentioned = TRACKED_SCOPE_RISKS.filter((risk) => {
+    const hasConfirmedClaim = params.claims.some(
+      (c) => c.decisionId === risk.id && c.status === "confirmed",
+    );
+    const domainEntry = params.brief[risk.domain];
+    const promotedByUser =
+      domainEntry.status === "Confirmed" && Boolean(domainEntry.user_added);
+    return !hasConfirmedClaim && !promotedByUser;
+  }).map((risk) => risk.label);
+
+  return {
+    verdict: getReadinessVerdict(askFirstCount),
+    askFirstCount,
+    askLaterCount,
+    areaCounts: {
+      confirmed,
+      unclear,
+      missing,
+      total: BRIEF_DOMAINS.length,
+    },
+    scopeRisksNotMentioned,
   };
 }
 
@@ -377,16 +449,18 @@ export function buildHighlightAriaLabel(
 
 export function formatTrustStripSummary(params: {
   stats: VerificationStats;
-  readiness: ReadinessSummary;
 }): {
   summaryLine: string;
   discardedNotice: string | null;
 } {
   const totalChecked = params.stats.verified + params.stats.discarded;
-  const summaryLine = `${params.stats.verified} of ${totalChecked} quotes verified · ${params.stats.discarded} discarded · ${params.readiness.confirmedDomains}/${params.readiness.totalDomains} domains confirmed · ${params.readiness.openP1Questions} P1 questions open`;
+  const summaryLine =
+    params.stats.discarded === 0
+      ? `All ${totalChecked} quotes checked against the client's message`
+      : `${params.stats.verified} of ${totalChecked} quotes matched the client's message · ${params.stats.discarded} removed`;
   const discardedNotice =
     params.stats.discarded > 0
-      ? `${params.stats.discarded} AI suggestion${params.stats.discarded === 1 ? " was" : "s were"} removed because ${params.stats.discarded === 1 ? "it" : "they"} could not be found in your text.`
+      ? `${params.stats.discarded} AI suggestion${params.stats.discarded === 1 ? " was" : "s were"} removed because ${params.stats.discarded === 1 ? "it wasn't" : "they weren't"} found in the client's message.`
       : null;
 
   return { summaryLine, discardedNotice };
@@ -399,13 +473,13 @@ export function getModeBannerInfo(
     return {
       label: "Offline mode",
       message:
-        "Offline mode: AI quota reached. Results are simpler but still verified.",
+        "Offline mode: AI quota reached. Results are simpler, and every quote is still checked against the client's message.",
     };
   }
   if (meta.provider === "groq") {
     return {
-      label: "Failover mode",
-      message: `Failover mode: primary Gemini unavailable — using Groq (${meta.model}). Quotes remain verified.`,
+      label: "Backup mode",
+      message: `Backup mode: primary AI unavailable — using backup model (${meta.model}). Every quote is still checked.`,
     };
   }
   return null;
@@ -421,27 +495,35 @@ export function filterIncludedQuestions(
 
 export type QuestionCopyFormat = "email" | "chat" | "markdown";
 
+export const FRIENDLY_QUESTIONS_INTRO =
+  "Hi [Name], thanks for the details! So I can give you an accurate quote and timeline, could you help with these?";
+
 export function formatQuestionsForCopy(
   questions: PrioritizedQuestion[],
   format: QuestionCopyFormat,
 ): string {
-  const p1 = questions.filter((q) => q.priority === "P1");
-  const p2 = questions.filter((q) => q.priority === "P2");
+  const askFirst = questions.filter((q) => q.priority === "P1");
+  const askLater = questions.filter((q) => q.priority === "P2");
 
   if (format === "markdown") {
-    const lines: string[] = ["## Client Clarification Questions", ""];
-    if (p1.length > 0) {
-      lines.push("### P1 — Quote & Start Blockers");
-      p1.forEach((q, idx) => {
+    const lines: string[] = [
+      "## Questions before we start",
+      "",
+      FRIENDLY_QUESTIONS_INTRO,
+      "",
+    ];
+    if (askFirst.length > 0) {
+      lines.push("### Ask first");
+      askFirst.forEach((q, idx) => {
         lines.push(
           `${idx + 1}. **${BRIEF_DOMAIN_MAP[q.domain].label}:** ${q.question}`,
         );
       });
       lines.push("");
     }
-    if (p2.length > 0) {
-      lines.push("### P2 — Scope Clarifications");
-      p2.forEach((q, idx) => {
+    if (askLater.length > 0) {
+      lines.push("### Ask later");
+      askLater.forEach((q, idx) => {
         lines.push(
           `${idx + 1}. **${BRIEF_DOMAIN_MAP[q.domain].label}:** ${q.question}`,
         );
@@ -451,20 +533,17 @@ export function formatQuestionsForCopy(
   }
 
   if (format === "chat") {
-    const lines: string[] = [
-      "Thanks for sharing the details! Before we finalize the quote and timeline, could you clarify a few quick points?",
-      "",
-    ];
-    if (p1.length > 0) {
-      lines.push("*Needed to quote / kick off (P1):*");
-      p1.forEach((q, idx) => {
+    const lines: string[] = [FRIENDLY_QUESTIONS_INTRO, ""];
+    if (askFirst.length > 0) {
+      lines.push("*Ask first:*");
+      askFirst.forEach((q, idx) => {
         lines.push(`${idx + 1}. ${q.question}`);
       });
       lines.push("");
     }
-    if (p2.length > 0) {
-      lines.push("*Helpful scope clarifications (P2):*");
-      p2.forEach((q, idx) => {
+    if (askLater.length > 0) {
+      lines.push("*Ask later:*");
+      askLater.forEach((q, idx) => {
         lines.push(`${idx + 1}. ${q.question}`);
       });
     }
@@ -473,17 +552,15 @@ export function formatQuestionsForCopy(
 
   // Email format (default)
   const lines: string[] = [
-    "Subject: Quick clarifications before we finalize scope & estimate",
+    "Subject: Quick questions before we finalize quote & timeline",
     "",
-    "Hi there,",
-    "",
-    "Thank you for sending over the project request. To make sure our quote and timeline reflect exactly what you need without guesswork, could you please confirm the following points?",
+    FRIENDLY_QUESTIONS_INTRO,
     "",
   ];
 
-  if (p1.length > 0) {
-    lines.push("Priority 1 — Required before quoting / starting:");
-    p1.forEach((q, idx) => {
+  if (askFirst.length > 0) {
+    lines.push("Ask first:");
+    askFirst.forEach((q, idx) => {
       lines.push(
         `  ${idx + 1}. [${BRIEF_DOMAIN_MAP[q.domain].label}] ${q.question}`,
       );
@@ -491,9 +568,9 @@ export function formatQuestionsForCopy(
     lines.push("");
   }
 
-  if (p2.length > 0) {
-    lines.push("Priority 2 — Scope & acceptance clarifications:");
-    p2.forEach((q, idx) => {
+  if (askLater.length > 0) {
+    lines.push("Ask later:");
+    askLater.forEach((q, idx) => {
       lines.push(
         `  ${idx + 1}. [${BRIEF_DOMAIN_MAP[q.domain].label}] ${q.question}`,
       );
@@ -501,11 +578,19 @@ export function formatQuestionsForCopy(
     lines.push("");
   }
 
-  lines.push(
-    "Once you share these details, we'll lock in the confirmed project brief and next steps.",
-    "",
-    "Best regards,",
-  );
+  lines.push("Thanks!");
 
   return lines.join("\n");
+}
+
+/**
+ * Default question selection on analysis/load:
+ * Ask first (P1) questions start checked; Ask later (P2) questions start unchecked.
+ */
+export function getDefaultExcludedQuestionIds(
+  questions: ReadonlyArray<Pick<PrioritizedQuestion, "id" | "priority">>,
+): Set<string> {
+  return new Set(
+    questions.filter((q) => q.priority === "P2").map((q) => q.id),
+  );
 }

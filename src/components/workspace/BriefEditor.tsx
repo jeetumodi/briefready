@@ -39,6 +39,7 @@ interface BriefEditorProps {
   onAddDeliverable: (title: string) => void;
   onDeleteDeliverable: (id: string) => void;
   onSelectEvidenceByStart: (start: number, end: number) => void;
+  onAskAboutDomain?: (domain: BriefDomainKey) => void;
 }
 
 export function BriefEditor({
@@ -53,6 +54,7 @@ export function BriefEditor({
   onAddDeliverable,
   onDeleteDeliverable,
   onSelectEvidenceByStart,
+  onAskAboutDomain,
 }: BriefEditorProps) {
   const [newDeliverableTitle, setNewDeliverableTitle] = useState("");
   const [confirmingDomain, setConfirmingDomain] =
@@ -91,12 +93,8 @@ export function BriefEditor({
       <div className="flex flex-col gap-2.5 rounded-md border border-line bg-surface px-4 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold text-ink">
-              Draft Brief (Evidence-Grounded)
-            </h3>
-            <p className="font-mono text-xs text-ink-2">
-              {readiness.text}
-            </p>
+            <h3 className="text-sm font-semibold text-ink">Project brief</h3>
+            <p className="text-xs text-ink-2">{readiness.text}</p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -110,7 +108,7 @@ export function BriefEditor({
               ) : (
                 <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              {copiedMode === "markdown" ? "Copied MD" : "Copy Markdown"}
+              {copiedMode === "markdown" ? "Copied Markdown" : "Copy Markdown"}
             </button>
 
             <button
@@ -123,7 +121,7 @@ export function BriefEditor({
               ) : (
                 <Copy className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              {copiedMode === "plain" ? "Copied Text" : "Copy Plain Text"}
+              {copiedMode === "plain" ? "Copied text" : "Copy plain text"}
             </button>
 
             <span
@@ -131,14 +129,14 @@ export function BriefEditor({
               aria-live="polite"
               className={
                 copiedMode
-                  ? "rounded border border-ok-border bg-ok-bg px-2 py-1 font-mono text-xs font-medium text-ok-text"
+                  ? "rounded border border-ok-border bg-ok-bg px-2 py-1 text-xs font-medium text-ok-text"
                   : "sr-only"
               }
             >
               {copiedMode === "markdown"
                 ? "Copied Markdown"
                 : copiedMode === "plain"
-                  ? "Copied Plain Text"
+                  ? "Copied text"
                   : ""}
             </span>
           </div>
@@ -172,7 +170,7 @@ export function BriefEditor({
                   </h4>
                   <StatusBadge status={entry.status} compact />
                   {entry.user_added && (
-                    <span className="inline-flex items-center gap-1 rounded border border-info-border bg-info-bg px-2 py-0.5 font-mono text-xs font-medium text-info-text">
+                    <span className="inline-flex items-center gap-1 rounded border border-info-border bg-info-bg px-2 py-0.5 text-xs font-medium text-info-text">
                       <UserCheck className="h-3 w-3" aria-hidden="true" />
                       User-added
                     </span>
@@ -197,25 +195,39 @@ export function BriefEditor({
               {isUnconfirmed ? (
                 <div className="flex flex-col gap-2">
                   <div
-                    className={`rounded border px-3 py-2 text-xs ${
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded border px-3 py-2 text-xs ${
                       entry.status === "Unclear"
                         ? "border-warn-border bg-warn-bg text-warn-text"
                         : "border-miss-border bg-miss-bg text-miss-text"
                     }`}
                   >
-                    <span className="font-mono font-semibold">
-                      {UNRESOLVED_FALLBACK}
-                    </span>
-                    {entry.status === "Unclear" &&
-                      entry.evidence_quotes.length > 0 && (
-                        <span className="ml-1.5 text-ink">
-                          (client said{" "}
-                          {entry.evidence_quotes
-                            .map((ev) => `"${ev.quote}"`)
-                            .join("; ")}
-                          )
-                        </span>
-                      )}
+                    <div>
+                      <span className="font-semibold">
+                        {UNRESOLVED_FALLBACK}
+                      </span>
+                      {entry.status === "Unclear" &&
+                        entry.evidence_quotes.length > 0 && (
+                          <span className="ml-1.5 text-ink">
+                            (client said{" "}
+                            <span className="font-mono">
+                              {entry.evidence_quotes
+                                .map((ev) => `“${ev.quote}”`)
+                                .join("; ")}
+                            </span>
+                            )
+                          </span>
+                        )}
+                    </div>
+
+                    {onAskAboutDomain && (
+                      <button
+                        type="button"
+                        onClick={() => onAskAboutDomain(meta.key)}
+                        className="shrink-0 font-medium text-link underline-offset-2 hover:underline"
+                      >
+                        Ask about this
+                      </button>
+                    )}
                   </div>
 
                   {isAwaitingConfirm ? (
@@ -289,14 +301,11 @@ export function BriefEditor({
                       onClick={() =>
                         onSelectEvidenceByStart(ev.start, ev.end)
                       }
-                      className="inline-flex min-h-[28px] items-center gap-1 rounded border border-line bg-canvas px-2 py-0.5 font-mono text-xs text-ink-2 hover:border-line-strong hover:text-ink"
+                      className="inline-flex min-h-[28px] items-center gap-1 rounded border border-line bg-canvas px-2 py-0.5 text-xs text-ink-2 hover:border-line-strong hover:text-ink"
                     >
-                      <MapPin className="h-3 w-3 text-link" aria-hidden="true" />
-                      <span className="max-w-[260px] truncate">
-                        &ldquo;{ev.quote}&rdquo;
-                      </span>
-                      <span>
-                        [{ev.source_id ?? "A"}:{ev.start}–{ev.end}]
+                      <MapPin className="h-3 w-3 shrink-0 text-link" aria-hidden="true" />
+                      <span className="max-w-[260px] truncate font-mono">
+                        “{ev.quote}”
                       </span>
                     </button>
                   ))}
@@ -312,25 +321,35 @@ export function BriefEditor({
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h4 className="text-sm font-semibold text-ink">
-              Deliverables Checklist
+              Deliverables checklist
             </h4>
             <p className="text-xs text-ink-2">
-              Populated solely from verified Deliverables quotes or explicit manual
-              additions.
+              Built from verified client quotes or items you add.
             </p>
           </div>
-          <span className="font-mono text-xs text-ink-2">
+          <span className="text-xs text-ink-2">
             {checklist.filter((c) => c.done).length} / {checklist.length} done
           </span>
         </div>
 
         {checklist.length === 0 ? (
-          <div className="mb-3 rounded border border-dashed border-line bg-canvas px-3 py-3 text-xs text-ink-2">
-            <span className="font-mono font-medium text-ink">
-              {UNRESOLVED_FALLBACK}:
-            </span>{" "}
-            No concrete deliverables were verified in the client request. Add
-            items below after client confirmation.
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded border border-dashed border-line bg-canvas px-3 py-3 text-xs text-ink-2">
+            <div>
+              <span className="font-medium text-ink">
+                {UNRESOLVED_FALLBACK}:
+              </span>{" "}
+              No concrete deliverables were found in the client&apos;s message. Add
+              items below once confirmed.
+            </div>
+            {onAskAboutDomain && (
+              <button
+                type="button"
+                onClick={() => onAskAboutDomain("deliverables")}
+                className="shrink-0 font-medium text-link underline-offset-2 hover:underline"
+              >
+                Ask about this
+              </button>
+            )}
           </div>
         ) : (
           <ul className="mb-3 flex flex-col gap-2">
@@ -371,7 +390,7 @@ export function BriefEditor({
                 </div>
 
                 {item.manual ? (
-                  <span className="pl-6 font-mono text-xs text-ink-2">
+                  <span className="pl-6 text-xs text-ink-2">
                     Added manually during brief review
                   </span>
                 ) : (
@@ -380,11 +399,10 @@ export function BriefEditor({
                     onClick={() =>
                       onSelectEvidenceByStart(item.start, item.end)
                     }
-                    className="ml-6 inline-flex min-h-[24px] w-fit items-center gap-1 font-mono text-xs text-link hover:underline"
+                    className="ml-6 inline-flex min-h-[24px] w-fit items-center gap-1 text-xs text-link hover:underline"
                   >
-                    <MapPin className="h-3 w-3" aria-hidden="true" />
-                    &ldquo;{item.source_quote}&rdquo; [{item.source_id ?? "A"}:
-                    {item.start}–{item.end}]
+                    <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span className="font-mono">“{item.source_quote}”</span>
                   </button>
                 )}
               </li>

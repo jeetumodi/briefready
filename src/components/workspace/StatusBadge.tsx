@@ -50,7 +50,7 @@ export function StatusBadge({
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded border font-mono text-xs font-medium ${style.bg} ${style.text} ${style.border} ${
+      className={`inline-flex items-center gap-1.5 rounded border text-xs font-medium ${style.bg} ${style.text} ${style.border} ${
         compact ? "px-1.5 py-0.5" : "px-2 py-0.5"
       }`}
     >
@@ -66,14 +66,14 @@ export function PriorityBadge({ priority }: { priority: QuestionPriority }) {
 
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-xs font-medium ${
+      className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs font-medium ${
         isP1
           ? "border-miss-border bg-miss-bg text-miss-text"
           : "border-warn-border bg-warn-bg text-warn-text"
       }`}
     >
       <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      <span>{isP1 ? "P1 Blocker" : "P2 Scope"}</span>
+      <span>{isP1 ? "Ask first" : "Ask later"}</span>
     </span>
   );
 }
