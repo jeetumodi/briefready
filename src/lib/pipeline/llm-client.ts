@@ -62,8 +62,8 @@ export interface LlmExtractionOutcome {
   warnings: string[];
 }
 
-const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
-const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
+const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
 const DEFAULT_TIMEOUT_MS = 20_000;
 const DEFAULT_RETRY_DELAY_MS = 500;
 
@@ -546,13 +546,17 @@ function formatProviderError(err: unknown): string {
   return String(err);
 }
 
-function isNonRetryableAuthError(err: unknown): boolean {
+function isNonRetryableError(err: unknown): boolean {
   const message = formatProviderError(err).toLowerCase();
   return (
     message.includes("401") ||
     message.includes("403") ||
+    message.includes("404") ||
     message.includes("api_key_invalid") ||
-    message.includes("invalid api key")
+    message.includes("invalid api key") ||
+    message.includes("model_not_found") ||
+    message.includes("no longer available") ||
+    message.includes("does not exist")
   );
 }
 
@@ -569,7 +573,7 @@ async function invokeWithSingleRetry(
   try {
     return await invokeModel(prompt);
   } catch (firstError) {
-    if (isNonRetryableAuthError(firstError)) {
+    if (isNonRetryableError(firstError)) {
       throw firstError;
     }
     // 1 exponential-backoff retry (baseDelay * 2^0) for transient network/429/timeout failures.
@@ -614,8 +618,8 @@ async function runWithSingleJsonRepair(params: {
 
 /**
  * Layer 3 Structured LLM Extractor:
- * 1. Primary: Google Gemini (gemini-2.5-flash, temperature=0, JSON schema, 20s timeout, 1 retry, 1 repair attempt)
- * 2. Failover: Groq (llama-3.3-70b-versatile, temperature=0, JSON object, 20s timeout, 1 retry, 1 repair attempt)
+ * 1. Primary: Google Gemini (gemini-3.5-flash-lite, temperature=0, JSON schema, 20s timeout, 1 retry, 1 repair attempt)
+ * 2. Failover: Groq (openai/gpt-oss-120b, temperature=0, JSON object, 20s timeout, 1 retry, 1 repair attempt)
  * 3. Per-provider circuit breaker: skips provider for 60s after 3 consecutive failures
  * 4. Offline fallback: deterministic smell-scanner + catalog literal extractor
  */
