@@ -1,4 +1,6 @@
+import { DECISION_CATALOG, type DecisionId } from "./catalog.ts";
 import { UNRESOLVED_FALLBACK } from "./hygiene.ts";
+import { buildFallbackQuestions } from "./llm-client.ts";
 import {
   BRIEF_DOMAINS,
   VerifiedAnalysisResultSchema,
@@ -6,6 +8,7 @@ import {
   type DeliverableChecklistItem,
   type EditableBrief,
   type EditableBriefDomainEntry,
+  type LlmDecisionResult,
   type LlmExtraction,
   type LlmProvider,
   type MissingDecision,
@@ -476,9 +479,29 @@ export function assembleBriefFromAudit(params: {
   };
 }
 
+function buildAmbiguityReason(params: {
+  vague: boolean;
+  hedged: boolean;
+  conflictQuotes?: string[];
+}): string {
+  if (params.conflictQuotes && params.conflictQuotes.length >= 2) {
+    return `Conflicting statements cited: ${params.conflictQuotes
+      .map((q) => `"${q}"`)
+      .join(" vs ")}.`;
+  }
+  if (params.vague && params.hedged) {
+    return "Wording is vague and hedged/conditional — confirm concrete scope.";
+  }
+  if (params.hedged) {
+    return "Hedged or conditional wording — confirm whether required or optional.";
+  }
+  return "Vague or relative wording — needs concrete measurable details.";
+}
+
 /**
- * Verifies every LLM-cited quote mechanically against displayText.
- * Unverified confirmed claims are downgraded to Missing / "To be confirmed".
+ * Verifies every LLM-cited quote mechanically against displayText and computes
+ * Missing deterministically across the 23-entry DECISION_CATALOG.
+ * Unverified quotes are discarded, counted, and downgraded to Missing / "To be confirmed".
  */
 export function verifyAndAssemble(params: {
   displayText: string;
@@ -496,27 +519,190 @@ export function verifyAndAssemble(params: {
 
   const confirmed_items: VerifiedConfirmedItem[] = [];
   const unclear_items: VerifiedUnclearItem[] = [];
-  const missing_decisions: MissingDecision[] = [
-    ...params.extraction.missing_decisions,
-  ];
+  const missing_decisions: MissingDecision[] = [];
+  const warnings = [...params.warnings];
   let downgraded_count = 0;
 
-  for (const candidate of params.extraction.confirmed_items) {
+  const decisionsById = new Map<DecisionId, LlmDecisionResult[]>();
+  for (const decision of params.extraction.decisions) {
+    const existing = decisionsById.get(decision.id) ?? [];
+    existing.push(decision);
+    decisionsById.set(decision.id, existing);
+  }
+
+  for (const entry of DECISION_CATALOG) {
+    const candidates = decisionsById.get(entry.id) ?? [];
+    const candidate = candidates.find((c) => c.settled) ?? candidates[0];
+
+    if (!candidate || !candidate.settled) {
+      missing_decisions.push({
+        domain: entry.domain,
+        decision_id: entry.id,
+        priority: entry.priority,
+        topic: `${entry.id}: ${entry.label} not specified`,
+        impact: `${entry.priority} decision (${entry.description}) — not stated in request.`,
+      });
+      continue;
+    }
+
+    const rawQuote = candidate.quote?.trim() ? candidate.quote : null;
+    const primaryMatch = rawQuote
+      ? verifyQuoteSpan(params.displayText, rawQuote, occupiedStarts, normDoc)
+      : null;
+
+    if (rawQuote && !primaryMatch) {
+      downgraded_count += 1;
+    }
+
+    const verifiedConflicts: SpanMatch[] = [];
+    for (const cq of candidate.conflict_quotes) {
+      const trimmedCq = cq.trim();
+      if (!trimmedCq) continue;
+      const cqMatch = verifyQuoteSpan(
+        params.displayText,
+        trimmedCq,
+        occupiedStarts,
+        normDoc,
+      );
+      if (!cqMatch) {
+        downgraded_count += 1;
+        continue;
+      }
+      if (
+        !verifiedConflicts.some(
+          (existing) =>
+            existing.start === cqMatch.start && existing.end === cqMatch.end,
+        )
+      ) {
+        verifiedConflicts.push(cqMatch);
+      }
+    }
+
+    // If a primary quote was supplied and verified, include it alongside verified conflicts if distinct.
+    if (
+      primaryMatch &&
+      verifiedConflicts.length > 0 &&
+      !verifiedConflicts.some(
+        (c) => c.start === primaryMatch.start && c.end === primaryMatch.end,
+      )
+    ) {
+      verifiedConflicts.unshift(primaryMatch);
+    }
+
+    // Any decision with >= 2 distinct verified conflicting quotes is Unclear (never Confirmed).
+    if (verifiedConflicts.length >= 2) {
+      const lead = primaryMatch ?? verifiedConflicts[0];
+      occupiedStarts.add(lead.start);
+      for (const vc of verifiedConflicts) {
+        occupiedStarts.add(vc.start);
+      }
+      unclear_items.push({
+        id: `unclear-${unclear_items.length + 1}`,
+        decision_id: entry.id,
+        source_quote: lead.matchedText,
+        domain: entry.domain,
+        summary: `${entry.label}: "${lead.matchedText}"`,
+        ambiguity_reason: buildAmbiguityReason({
+          vague: candidate.vague,
+          hedged: candidate.hedged,
+          conflictQuotes: verifiedConflicts.map((c) => c.matchedText),
+        }),
+        start: lead.start,
+        end: lead.end,
+        verification_method: lead.method,
+        similarity: lead.similarity,
+        needs_human_check: verifiedConflicts.some((c) => c.needsHumanCheck),
+      });
+      continue;
+    }
+
+    const resolvedMatch = primaryMatch ?? verifiedConflicts[0] ?? null;
+    if (!resolvedMatch) {
+      missing_decisions.push({
+        domain: entry.domain,
+        decision_id: entry.id,
+        priority: entry.priority,
+        topic: rawQuote
+          ? `${entry.id}: ${entry.label} (unverified quote discarded)`
+          : `${entry.id}: ${entry.label} not specified`,
+        impact: rawQuote
+          ? `Cited quote "${rawQuote}" was not found verbatim in the client request. Defaulted to "${UNRESOLVED_FALLBACK}".`
+          : `${entry.priority} decision (${entry.description}) — no verifiable quote provided.`,
+        ...(rawQuote ? { downgraded_from_quote: rawQuote } : {}),
+      });
+      continue;
+    }
+
+    occupiedStarts.add(resolvedMatch.start);
+
+    if (candidate.vague || candidate.hedged) {
+      unclear_items.push({
+        id: `unclear-${unclear_items.length + 1}`,
+        decision_id: entry.id,
+        source_quote: resolvedMatch.matchedText,
+        domain: entry.domain,
+        summary: `${entry.label}: "${resolvedMatch.matchedText}"`,
+        ambiguity_reason: buildAmbiguityReason({
+          vague: candidate.vague,
+          hedged: candidate.hedged,
+        }),
+        start: resolvedMatch.start,
+        end: resolvedMatch.end,
+        verification_method: resolvedMatch.method,
+        similarity: resolvedMatch.similarity,
+        needs_human_check: resolvedMatch.needsHumanCheck,
+      });
+      continue;
+    }
+
+    confirmed_items.push({
+      id: `conf-${confirmed_items.length + 1}`,
+      decision_id: entry.id,
+      source_quote: resolvedMatch.matchedText,
+      domain: entry.domain,
+      // Keep Confirmed summary strictly verbatim from verified source substring.
+      summary: resolvedMatch.matchedText,
+      deliverable_candidate:
+        entry.id === "D1" || entry.id === "D2"
+          ? resolvedMatch.matchedText
+          : null,
+      start: resolvedMatch.start,
+      end: resolvedMatch.end,
+      verification_method: resolvedMatch.method,
+      similarity: resolvedMatch.similarity,
+      needs_human_check: resolvedMatch.needsHumanCheck,
+    });
+  }
+
+  for (const extra of params.extraction.extra_items) {
     const match = verifyQuoteSpan(
       params.displayText,
-      candidate.source_quote,
+      extra.quote,
       occupiedStarts,
       normDoc,
     );
-
     if (!match) {
       downgraded_count += 1;
-      missing_decisions.push({
-        domain: candidate.domain,
-        topic: `Unverified claim downgraded: ${candidate.summary}`,
-        impact: `Cited quote "${candidate.source_quote}" was not found verbatim in the client request. Defaulted to "${UNRESOLVED_FALLBACK}".`,
-        downgraded_from_quote: candidate.source_quote,
-      });
+      warnings.push(
+        `Discarded unverified extra quote "${extra.quote}" (${extra.domain}): not found in request text.`,
+      );
+      continue;
+    }
+
+    const alreadyCovered =
+      confirmed_items.some(
+        (c) =>
+          c.domain === extra.domain &&
+          c.start === match.start &&
+          c.end === match.end,
+      ) ||
+      unclear_items.some(
+        (u) =>
+          u.domain === extra.domain &&
+          u.start === match.start &&
+          u.end === match.end,
+      );
+    if (alreadyCovered) {
       continue;
     }
 
@@ -524,9 +710,10 @@ export function verifyAndAssemble(params: {
     confirmed_items.push({
       id: `conf-${confirmed_items.length + 1}`,
       source_quote: match.matchedText,
-      domain: candidate.domain,
-      summary: candidate.summary,
-      deliverable_candidate: candidate.deliverable_candidate ?? null,
+      domain: extra.domain,
+      summary: match.matchedText,
+      deliverable_candidate:
+        extra.type === "deliverable" ? match.matchedText : null,
       start: match.start,
       end: match.end,
       verification_method: match.method,
@@ -535,62 +722,16 @@ export function verifyAndAssemble(params: {
     });
   }
 
-  for (const candidate of params.extraction.unclear_items) {
-    const match = verifyQuoteSpan(
-      params.displayText,
-      candidate.source_quote,
-      occupiedStarts,
-      normDoc,
-    );
-
-    if (!match) {
-      missing_decisions.push({
-        domain: candidate.domain,
-        topic: `Unverified ambiguity downgraded: ${candidate.summary}`,
-        impact: `Cited quote "${candidate.source_quote}" was not found verbatim in the client request.`,
-        downgraded_from_quote: candidate.source_quote,
-      });
-      continue;
-    }
-
-    occupiedStarts.add(match.start);
-    unclear_items.push({
-      id: `unclear-${unclear_items.length + 1}`,
-      source_quote: match.matchedText,
-      domain: candidate.domain,
-      summary: candidate.summary,
-      ambiguity_reason: candidate.ambiguity_reason,
-      start: match.start,
-      end: match.end,
-      verification_method: match.method,
-      similarity: match.similarity,
-      needs_human_check: match.needsHumanCheck,
-    });
-  }
-
-  // Ensure every canonical domain without confirmed/unclear evidence appears in missing_decisions.
-  const coveredOrReportedDomains = new Set<BriefDomainKey>([
-    ...confirmed_items.map((item) => item.domain),
-    ...unclear_items.map((item) => item.domain),
-    ...missing_decisions.map((item) => item.domain),
-  ]);
-
-  for (const domainMeta of BRIEF_DOMAINS) {
-    if (!coveredOrReportedDomains.has(domainMeta.key)) {
-      missing_decisions.push({
-        domain: domainMeta.key,
-        topic: `${domainMeta.label} not specified`,
-        impact: domainMeta.description,
-      });
-    }
-  }
+  const prioritized_questions = buildFallbackQuestions(
+    missing_decisions,
+    params.smells,
+  );
 
   const { editable_brief, deliverables_checklist } = assembleBriefFromAudit({
     confirmedItems: confirmed_items,
     unclearItems: unclear_items,
   });
 
-  const warnings = [...params.warnings];
   if (downgraded_count > 0) {
     warnings.push(
       `Verify-Before-Write downgraded ${downgraded_count} unverified claim${downgraded_count === 1 ? "" : "s"} to Missing / "${UNRESOLVED_FALLBACK}".`,
@@ -602,7 +743,7 @@ export function verifyAndAssemble(params: {
     confirmed_items,
     unclear_items,
     missing_decisions,
-    prioritized_questions: params.extraction.prioritized_questions,
+    prioritized_questions,
     smell_matches: params.smells,
     editable_brief,
     deliverables_checklist,

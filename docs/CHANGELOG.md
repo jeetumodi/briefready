@@ -3,6 +3,13 @@
 All notable changes to BriefReady are documented here for Round 2 and Round 3 judging verification.
 
 ## [Unreleased]
+### Added — 2026-12-08 (T1: Decision Catalog & Deterministic Missing Logic)
+- Added `src/lib/pipeline/catalog.ts` defining the 23-entry `DECISION_CATALOG` (`D1–D3`, `F1–F3`, `C1–C3`, `A1–A3`, `T1–T3`, `L1–L2`, `B1–B2`, `R1–R4`) with canonical domains, labels, descriptions, and `P1`/`P2` priorities.
+- Updated `src/lib/pipeline/schema.ts` to align the 8 canonical domain keys (`deliverables`, `features`, `content`, `audience_style`, `technical`, `timeline`, `budget`, `responsibilities_acceptance`) and adopt the `{ decisions[], extra_items[] }` LLM extraction contract with `quote`-first Gemini `propertyOrdering`.
+- Updated `src/lib/pipeline/llm-client.ts` to the `docs/02_LLM_PROMPTS.md` §1 system prompt with `{{CATALOG_JSON}}`, added a single JSON-repair attempt before `Gemini -> Groq -> offline-fallback` failover, and updated the offline fallback extractor to emit catalog decisions.
+- Updated `src/lib/pipeline/span-verifier.ts` (`verifyAndAssemble`) to verify `decisions[]` and `extra_items[]` quotes mechanically, keep Confirmed `summary` strictly verbatim, discard and count fabricated quotes, and compute `missing_decisions` deterministically from `DECISION_CATALOG`.
+- Expanded `tests/verifier.test.ts` to 13/13 passing tests covering catalog completeness, deterministic Missing logic, prompt injection boundaries, 1-retry JSON repair, and mocked fabricated-quote rejection.
+
 ### Added — 2026-12-07 (Phase C: Opt-In Supabase Auth, RLS Brief History & Validation)
 - Added `supabase/migrations/001_briefs_rls.sql` defining the `public.briefs` table with strict owner-only Row-Level Security (`auth.uid() = user_id`).
 - Implemented graceful Supabase SSR helpers (`src/lib/supabase/config.ts`, `client.ts`, `server.ts`), Next.js 16 session refresh (`src/proxy.ts`), PKCE callback (`src/app/auth/callback/route.ts`), and Zod-validated `/api/briefs` + `/api/briefs/[id]` endpoints that preserve Guest Mode when env vars are unset.

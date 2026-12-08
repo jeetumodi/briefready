@@ -1,6 +1,7 @@
 # BriefReady — Project Progress Tracker
 
 **Team:** Loosers | **Builder:** Jeetu Kumar | **Current Stage:** Round 2 — The Build
+**Live demo:** [VERCEL_URL] | **Repo:** [REPO_URL] | **Last updated:** [DATE]
 
 ## Round 1: The Plan (Completed)
 - [x] Problem definition, empirical evidence, and target user analysis
@@ -8,29 +9,59 @@
 - [x] Responsible design (WCAG 2.2 AA, OWASP LLM 2025, RLS privacy)
 - [x] Round 1 PPT submitted
 
+## The Three Named Improvements
+| # | Improvement | Metric | Status |
+|---|---|---|---|
+| I1 | Verify-Before-Write (mechanical quote verification, zero silent fabrication) | >=95% exact quotes, 0 displayed fabrications | Core done; hardening + Trust strip in progress |
+| I2 | Ambiguity & Conflict Engine (hedges, relative dates, unquantified scope, contradictions) | >=90% smell recall | Lexicon done; hedges/conflicts not started |
+| I3 | Client-Reply Loop (paste client's answer -> "To be confirmed" items resolve, with change log) | P1 open count drops after reply | Not started |
+
 ## Round 2: The Build (Active MVP)
 ### Phase A: Core Verification Backend
-- [x] `src/lib/pipeline/hygiene.ts` — Input cap, Unicode tag strip, XML delimiters
-- [x] `src/lib/pipeline/smell-scanner.ts` — ISO 29148 vague-term regex lexicon
-- [x] `src/lib/pipeline/schema.ts` — Zod contracts for 8 domains + brief output
-- [x] `src/lib/pipeline/llm-client.ts` — Free Gemini 2.5 Flash + Groq fallback + offline deterministic fallback
-- [x] `src/lib/pipeline/span-verifier.ts` — Mechanical exact-first / fuzzy-fallback verifier + deterministic brief assembler
-- [x] `src/app/api/analyze/route.ts` — End-to-end API route + `src/lib/pipeline/rate-limit.ts` sliding-window limiter
+- [x] `hygiene.ts` — Input cap, Unicode tag strip, XML delimiters
+- [x] `smell-scanner.ts` — ISO 29148 vague-term regex lexicon
+- [x] `schema.ts` — Zod contracts for 8 domains + brief output
+- [x] `llm-client.ts` — Gemini 2.5 Flash + Groq fallback + offline deterministic fallback
+- [x] `span-verifier.ts` — Exact-first / fuzzy-fallback verifier + deterministic brief assembler
+- [x] `api/analyze/route.ts` + `rate-limit.ts` sliding-window limiter
 
 ### Phase B: Flat Split-Pane Workspace UI
-- [x] `SourcePane` — Persistent original text + click-to-highlight spans + free-tier privacy banner
-- [x] `AuditPanel` — Confirmed / Unclear / Missing filterable list with dual-coded badges & inline reclassification
-- [x] `BriefEditor` — Confirmed-only inline-editable 8-domain brief & deliverables checklist + Markdown/Text Copy
-- [x] `QuestionsPanel` — P1/P2 prioritized client questions + one-click Copy (Email/Chat/MD)
-- [x] Built-in 3 synthetic sample requests (`src/lib/pipeline/samples.ts`) for instant judge testing
+- [x] `SourcePane` — Original text + click-to-highlight + privacy banner
+- [x] `AuditPanel` — Confirmed / Unclear / Missing filter, dual-coded badges, reclassification
+- [x] `BriefEditor` — Confirmed-only editable brief, checklist, Markdown/Text copy
+- [x] `QuestionsPanel` — P1/P2 questions + Email/Chat/MD copy
+- [x] 3 synthetic sample requests
 
 ### Phase C: Optional Auth & Validation
-- [x] Supabase Auth (Guest mode default + Sign-in to save history with RLS via `supabase/migrations/001_briefs_rls.sql`, `src/proxy.ts`, `/api/briefs`, and `AuthHistoryBar`)
-- [x] Unit tests for `span-verifier.ts`, `smell-scanner.ts`, `hygiene.ts`, `llm-client.ts`, `rate-limit.ts`, `workspace-helpers.ts`, and Supabase schemas (`tests/verifier.test.ts` — 9/9 passing via `npm test`)
-- [ ] Deploy to Vercel Hobby (Free) & run 5–8 user feedback sessions
+- [x] Supabase Auth (guest default, RLS history)
+- [x] Unit tests (13/13 passing via `npm test`)
+- [ ] Deploy to Vercel Hobby (Free)
+- [ ] User feedback sessions (0/8 done)
+
+### Phase D: Improvement Work (branch: round2-improvements)
+- [x] Improvement plan, pipeline spec, prompts, design system v2, test plan added to `/docs`
+- [x] Audit of current code vs spec (read-only)
+- [x] T1 Decision catalog + deterministic Missing logic
+- [ ] T2 Verifier hardening (normalized match, offset map, number check)
+- [ ] T3 Ambiguity & Conflict Engine (I2)
+- [ ] T4 Template questions + brief assembler + readiness summary
+- [ ] T5 UI: Trust strip, mode banner, a11y tokens, responsive tabs
+- [ ] T6 Reliability: Upstash rate limit, circuit breaker, `/api/health`
+- [ ] T7 Client-Reply Loop (I3)
+- [ ] T8 Benchmark + red-team scripts
+- [ ] T9 README, ARCHITECTURE, AI_DISCLOSURE, CONTRIBUTIONS
 
 ## Round 3: The Finish (Upcoming)
-- [ ] 20-request golden benchmark (Target: >=95% exact quote verification, 0% silent fabrication)
-- [ ] Adversarial red-team tests (prompt injections, typos, empty/huge inputs)
-- [x] Offline deterministic fallback mode if free API quotas are hit during live demo (implemented in `llm-client.ts` + tested)
-- [ ] Full WCAG 2.2 AA keyboard + contrast audit
+- [ ] 20-request golden benchmark (>=95% exact quote verification, 0% silent fabrication)
+- [ ] Adversarial red-team tests (injections, typos, empty/huge inputs)
+- [x] Offline deterministic fallback mode (implemented in `llm-client.ts` + tested)
+- [ ] Full WCAG 2.2 AA keyboard + contrast audit (`docs/a11y-audit.md`)
+- [ ] Final presentation + known limitations + roadmap
+
+## Feedback Log
+| # | Role | Trust (1-5) | Top issue | Change made (commit) |
+|---|---|---|---|---|
+| — | — | — | — | — |
+
+## Changelog
+- 2026-12-08: Completed read-only audit and T1 (23-decision catalog, 8 canonical domain mapping, `{decisions, extra_items}` prompt/schema with 1 JSON repair attempt, deterministic Missing logic, 13/13 tests passing). Known local blocker: `next build` fails on Windows with `@tailwindcss/turbopack` `connect EACCES 127.0.0.1:57955`.
