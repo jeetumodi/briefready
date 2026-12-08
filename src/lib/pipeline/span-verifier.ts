@@ -23,7 +23,12 @@ import {
   type VerifiedConfirmedItem,
   type VerifiedUnclearItem,
 } from "./schema.ts";
-import type { SmellMatch } from "./smell-scanner.ts";
+import {
+  isDelegatedDeferredTerm,
+  scanRequirementsSmells,
+  smellCategoryToTag,
+  type SmellMatch,
+} from "./smell-scanner.ts";
 
 export const FUZZY_SIMILARITY_THRESHOLD = 0.92;
 export const MIN_QUOTE_CHARS = 3;
@@ -769,6 +774,8 @@ export function assembleBriefFromAudit(params: {
 function buildAmbiguityReason(params: {
   vague: boolean;
   hedged: boolean;
+  overlappingSmells?: SmellMatch[];
+  matchedText?: string;
   conflictQuotes?: string[];
 }): string {
   if (params.conflictQuotes && params.conflictQuotes.length >= 2) {
@@ -776,6 +783,20 @@ function buildAmbiguityReason(params: {
       .map((q) => `"${q}"`)
       .join(" vs ")}.`;
   }
+
+  const smells = params.overlappingSmells ?? [];
+  const deferredSmell = smells.find((s) => s.category === "deferred");
+  if (deferredSmell) {
+    const textToCheck = `${deferredSmell.matchedText} ${params.matchedText ?? ""}`;
+    return isDelegatedDeferredTerm(textToCheck)
+      ? "The client left this to you. Get the choice confirmed in writing."
+      : "The client left this open.";
+  }
+
+  if (smells.some((s) => s.category === "relative_date")) {
+    return "Relative timeframe needs a concrete calendar date.";
+  }
+
   if (params.vague && params.hedged) {
     return "Wording is vague and hedged/conditional — confirm concrete scope.";
   }
@@ -783,6 +804,37 @@ function buildAmbiguityReason(params: {
     return "Hedged or conditional wording — confirm whether required or optional.";
   }
   return "Vague or relative wording — needs concrete measurable details.";
+}
+
+function collectSmellOverlap(params: {
+  smells: SmellMatch[];
+  start: number;
+  end: number;
+  llmVague: boolean;
+  llmHedged: boolean;
+}): {
+  overlappingSmells: SmellMatch[];
+  smellTags: string[];
+  isUnclear: boolean;
+} {
+  const overlappingSmells = params.smells.filter(
+    (s) => s.start < params.end && s.end > params.start,
+  );
+  const tagSet = new Set<string>();
+  for (const smell of overlappingSmells) {
+    tagSet.add(smellCategoryToTag(smell.category));
+  }
+  if (params.llmVague) {
+    tagSet.add("vague");
+  }
+  if (params.llmHedged) {
+    tagSet.add("hedge");
+  }
+  return {
+    overlappingSmells,
+    smellTags: Array.from(tagSet),
+    isUnclear: params.llmVague || params.llmHedged || overlappingSmells.length > 0,
+  };
 }
 
 function toClaimMatchType(method: VerificationMethod): ClaimMatchType {
@@ -800,6 +852,7 @@ interface SourceBucket {
   id: SourceId;
   text: string;
   normDoc: NormalizedDocument;
+  smells: SmellMatch[];
   occupiedStarts: Set<number>;
 }
 
@@ -827,6 +880,8 @@ export function verifyAndAssemble(params: {
         id: src.id,
         text: src.text,
         normDoc: buildNormalizedDocument(src.text),
+        smells:
+          src.id === "A" ? params.smells : scanRequirementsSmells(src.text),
         occupiedStarts: new Set<number>(),
       });
     }
@@ -836,6 +891,7 @@ export function verifyAndAssemble(params: {
       id: "A",
       text: params.displayText,
       normDoc: buildNormalizedDocument(params.displayText),
+      smells: params.smells,
       occupiedStarts: new Set<number>(),
     });
   }
@@ -1023,15 +1079,22 @@ export function verifyAndAssemble(params: {
 
     bucket.occupiedStarts.add(resolvedMatch.start);
 
-    if (candidate.vague || candidate.hedged) {
+    const overlap = collectSmellOverlap({
+      smells: bucket.smells,
+      start: resolvedMatch.start,
+      end: resolvedMatch.end,
+      llmVague: candidate.vague,
+      llmHedged: candidate.hedged,
+    });
+
+    if (overlap.isUnclear) {
       const itemId = `unclear-${unclear_items.length + 1}`;
       const reason = buildAmbiguityReason({
         vague: candidate.vague,
         hedged: candidate.hedged,
+        overlappingSmells: overlap.overlappingSmells,
+        matchedText: resolvedMatch.matchedText,
       });
-      const smellTags: string[] = [];
-      if (candidate.vague) smellTags.push("vague");
-      if (candidate.hedged) smellTags.push("hedge");
 
       unclear_items.push({
         id: itemId,
@@ -1057,7 +1120,7 @@ export function verifyAndAssemble(params: {
         start: resolvedMatch.start,
         end: resolvedMatch.end,
         matchType: toClaimMatchType(resolvedMatch.method),
-        smellTags,
+        smellTags: overlap.smellTags,
         reason,
       });
       continue;
@@ -1149,6 +1212,50 @@ export function verifyAndAssemble(params: {
     }
 
     bucket.occupiedStarts.add(match.start);
+    const extraOverlap = collectSmellOverlap({
+      smells: bucket.smells,
+      start: match.start,
+      end: match.end,
+      llmVague: false,
+      llmHedged: false,
+    });
+
+    if (extraOverlap.isUnclear) {
+      const itemId = `unclear-${unclear_items.length + 1}`;
+      const reason = buildAmbiguityReason({
+        vague: false,
+        hedged: false,
+        overlappingSmells: extraOverlap.overlappingSmells,
+        matchedText: match.matchedText,
+      });
+      unclear_items.push({
+        id: itemId,
+        source_quote: match.matchedText,
+        source_id: sourceId,
+        domain: extra.domain,
+        summary: `${extra.type}: "${match.matchedText}"`,
+        ambiguity_reason: reason,
+        start: match.start,
+        end: match.end,
+        verification_method: match.method,
+        similarity: match.similarity,
+        needs_human_check: match.needsHumanCheck,
+      });
+      claims.push({
+        id: itemId,
+        domain: extra.domain,
+        status: "unclear",
+        quote: match.matchedText,
+        sourceId,
+        start: match.start,
+        end: match.end,
+        matchType: toClaimMatchType(match.method),
+        smellTags: extraOverlap.smellTags,
+        reason,
+      });
+      continue;
+    }
+
     const itemId = `conf-${confirmed_items.length + 1}`;
     confirmed_items.push({
       id: itemId,

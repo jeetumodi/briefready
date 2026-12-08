@@ -369,7 +369,9 @@ export function buildOfflineFallbackExtraction(
 
   for (const sentence of sentences) {
     const sentenceSmells = overlappingSmells(sentence.start, sentence.end);
-    const hasLoophole = sentenceSmells.some((s) => s.category === "loophole");
+    const hasLoophole = sentenceSmells.some(
+      (s) => s.category === "loophole" || s.category === "deferred",
+    );
     const hasVague = sentenceSmells.length > 0;
     let sentenceMatchedLiteral = false;
 
@@ -427,6 +429,7 @@ export function buildOfflineFallbackExtraction(
 
     if (sentenceSmells.length > 0 && !sentenceMatchedLiteral) {
       const hasSpeedTerm = sentenceSmells.some((s) => {
+        if (s.category === "relative_date") return true;
         const lower = s.matchedText.toLowerCase();
         return lower === "quickly" || lower === "asap" || lower === "fast";
       });
@@ -451,13 +454,16 @@ export function buildOfflineFallbackExtraction(
   if (decisionById.size === 0 && smells.length > 0) {
     const first = smells[0];
     const isSpeed =
-      first.term === "quickly" || first.term === "asap" || first.term === "fast";
+      first.category === "relative_date" ||
+      first.term === "quickly" ||
+      first.term === "asap" ||
+      first.term === "fast";
     setDecision({
       id: isSpeed ? "L1" : "A2",
       settled: true,
       quote: first.matchedText,
       vague: true,
-      hedged: first.category === "loophole",
+      hedged: first.category === "loophole" || first.category === "deferred",
       conflict_quotes: [],
     });
   }
@@ -517,6 +523,10 @@ function createDefaultGroqClient(apiKey: string): GroqClientLike {
         {
           model,
           temperature: 0,
+          max_completion_tokens: 4_096,
+          ...(model.startsWith("openai/gpt-oss")
+            ? { reasoning_effort: "low" as const }
+            : {}),
           response_format: { type: "json_object" },
           messages: [
             {

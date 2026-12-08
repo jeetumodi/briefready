@@ -15,7 +15,7 @@ export function ModeBanner({ meta }: ModeBannerProps) {
   return (
     <div
       role="status"
-      className="flex items-start gap-2 rounded border border-[#93C5FD] bg-[#EFF6FF] px-3.5 py-2.5 text-xs text-[#1E3A8A]"
+      className="flex items-start gap-2 rounded border border-info-border bg-info-bg px-3.5 py-2.5 text-xs text-info-text"
     >
       <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
       <p className="font-medium">{info.message}</p>
