@@ -20,7 +20,10 @@ import {
   normalizeLlmExtraction,
 } from "../src/lib/pipeline/llm-client.ts";
 import {
+  BUNDLED_SCOPE_RISK_QUESTION,
+  countWords,
   generateDeterministicQuestions,
+  getReadinessVerdict,
   polishQuestionsTone,
 } from "../src/lib/pipeline/questions.ts";
 import {
@@ -33,6 +36,7 @@ import { SYNTHETIC_SAMPLES } from "../src/lib/pipeline/samples.ts";
 import {
   BRIEF_DOMAIN_KEYS,
   buildGeminiExtractionJsonSchema,
+  type Claim,
 } from "../src/lib/pipeline/schema.ts";
 import { scanRequirementsSmells } from "../src/lib/pipeline/smell-scanner.ts";
 import {
@@ -371,7 +375,7 @@ test("5. LLM failover chain (Gemini -> Groq -> offline fallback), 1 JSON repair 
   });
 
   assert.ok(assembled.prioritized_questions.length >= 4);
-  assert.ok(assembled.prioritized_questions.length <= 12);
+  assert.ok(assembled.prioritized_questions.length <= 13);
   assert.ok(
     assembled.prioritized_questions.filter((q) => q.priority === "P1").length <=
       6,
@@ -1395,7 +1399,10 @@ test("19. T4: Template-based questions match 02_LLM_PROMPTS.md §3 and P1/P2 rul
   const d2Q = questions.find((q) => q.domain === "deliverables");
   assert.ok(d2Q);
   assert.equal(d2Q.priority, "P1");
-  assert.ok(d2Q.question.includes('How many pages should "bakery website" include?'));
+  assert.equal(
+    d2Q.question,
+    "How many pages should “bakery website” have? (1, 3–5, 6+)",
+  );
 
   const conflictQ = questions.find((q) => q.domain === "technical");
   assert.ok(conflictQ);
@@ -1409,7 +1416,7 @@ test("19. T4: Template-based questions match 02_LLM_PROMPTS.md §3 and P1/P2 rul
   assert.equal(l1Q?.priority, "P1");
   assert.equal(
     l1Q?.question,
-    "You wrote “next Friday”. Which calendar date does that mean?",
+    "You said “next Friday”. What date do you need this by? Is it fixed (launch, event) or flexible?",
   );
 
   const f2Q = questions.find((q) => q.domain === "features");
@@ -1421,29 +1428,36 @@ test("19. T4: Template-based questions match 02_LLM_PROMPTS.md §3 and P1/P2 rul
 
   const a2Q = questions.find((q) => q.domain === "audience_style");
   assert.equal(a2Q?.priority, "P2");
-  assert.ok(a2Q?.question.includes("You said “modern”. Can you share 2 examples"));
+  assert.equal(
+    a2Q?.question,
+    "You said “modern”. Can you share 2 examples you like?",
+  );
 
   const b1Q = questions.find((q) => q.domain === "budget");
   assert.equal(b1Q?.priority, "P1");
-  assert.equal(
-    b1Q?.question,
-    "What budget or rate range should I plan around?",
-  );
+  assert.equal(b1Q?.question, "What budget range should I plan around?");
 
   const r2Q = questions.find(
     (q) =>
-      q.domain === "responsibilities_acceptance" && q.priority === "P1",
+      q.domain === "responsibilities_acceptance" &&
+      q.priority === "P1" &&
+      q.question !== BUNDLED_SCOPE_RISK_QUESTION,
   );
-  assert.ok(r2Q?.question.includes("this is finished"));
+  assert.equal(r2Q?.question, "What would make you say “this is finished”?");
 
-  const r3Q = questions.find(
-    (q) =>
-      q.domain === "responsibilities_acceptance" && q.priority === "P2",
+  const bundledQ = questions.find(
+    (q) => q.question === BUNDLED_SCOPE_RISK_QUESTION,
   );
-  assert.equal(r3Q?.question, "How many rounds of revisions are included?");
+  assert.equal(bundledQ?.priority, "P1");
+  assert.equal(
+    questions.some(
+      (q) => q.question === "How many rounds of revisions are included?",
+    ),
+    false,
+  );
 });
 
-test("20. T4: Question generator merges >=3 unresolved per domain and enforces P1<=6 and total<=12 caps", () => {
+test("20. T4/§3: Question generator keeps content split, bundles T2/R3/R4 once, and enforces Ask-first <=5+1 and Ask-later <=7 caps", () => {
   const allMissing = DECISION_CATALOG.map((entry) => ({
     domain: entry.domain,
     decision_id: entry.id,
@@ -1457,13 +1471,33 @@ test("20. T4: Question generator merges >=3 unresolved per domain and enforces P
     missingDecisions: allMissing,
   });
 
-  const p1Count = merged.filter((q) => q.priority === "P1").length;
-  assert.ok(p1Count <= 6, `Expected P1 <= 6, got ${p1Count}`);
-  assert.ok(merged.length <= 12, `Expected total <= 12, got ${merged.length}`);
-  assert.equal(
-    merged.filter((q) => q.domain === "content").length,
-    1,
-    "3 unresolved content decisions should merge into 1 question",
+  const bundled = merged.filter(
+    (q) => q.question === BUNDLED_SCOPE_RISK_QUESTION,
+  );
+  assert.equal(bundled.length, 1);
+  assert.equal(bundled[0].priority, "P1");
+
+  const regularP1 = merged.filter(
+    (q) => q.priority === "P1" && q.question !== BUNDLED_SCOPE_RISK_QUESTION,
+  );
+  const p2Count = merged.filter((q) => q.priority === "P2").length;
+  assert.ok(regularP1.length <= 5, `Expected regular P1 <= 5, got ${regularP1.length}`);
+  assert.ok(p2Count <= 7, `Expected Ask later (P2) <= 7, got ${p2Count}`);
+  assert.ok(merged.length <= 13);
+
+  const contentQuestions = merged.filter((q) => q.domain === "content");
+  assert.ok(contentQuestions.length >= 2, "Content questions should stay split (C1 in P1, C2/C3 in P2)");
+  assert.ok(
+    contentQuestions.some(
+      (q) => q.priority === "P1" && q.question === "Who will write the text for the pages?",
+    ),
+  );
+  assert.ok(
+    contentQuestions.some(
+      (q) =>
+        q.priority === "P2" &&
+        q.question === "Which languages should the site support?",
+    ),
   );
   assert.equal(
     merged.filter((q) => q.domain === "features").length,
@@ -1471,7 +1505,7 @@ test("20. T4: Question generator merges >=3 unresolved per domain and enforces P
     "3 unresolved feature decisions should merge into 1 question",
   );
 
-  // Overflow with multiple conflicts (>6 P1s) still strictly respects P1 <= 6 and total <= 12.
+  // Overflow with multiple conflicts (>5 regular P1s) still strictly enforces caps.
   const overflowConflicts = DECISION_CATALOG.slice(0, 8).map((entry, idx) => ({
     id: `conf-u-${idx}`,
     domain: entry.domain,
@@ -1490,8 +1524,13 @@ test("20. T4: Question generator merges >=3 unresolved per domain and enforces P
     claims: overflowConflicts,
     missingDecisions: allMissing.slice(8),
   });
-  assert.ok(capped.filter((q) => q.priority === "P1").length <= 6);
-  assert.ok(capped.length <= 12);
+  const cappedRegularP1 = capped.filter(
+    (q) => q.priority === "P1" && q.question !== BUNDLED_SCOPE_RISK_QUESTION,
+  );
+  const cappedP2 = capped.filter((q) => q.priority === "P2");
+  assert.ok(cappedRegularP1.length <= 5);
+  assert.ok(cappedP2.length <= 7);
+  assert.ok(capped.length <= 13);
 });
 
 test("21. T4: Optional LLM question polish is off by default and protects quoted client words", async () => {
@@ -2225,4 +2264,330 @@ test("30. T6 buildHealthStatus reports {ok, providers:{gemini,groq}, mode} with 
   });
   assert.equal(degradedHealth.ok, true);
   assert.equal(degradedHealth.mode, "offline-fallback");
+});
+
+test("31. §3 Question logic: every example row produces exact plain-language target output", () => {
+  const source =
+    "Build a bakery website with online ordering and pages TBD. Need launch ASAP. Style is up to you.";
+  const smells = scanRequirementsSmells(source);
+  // Deliberately pass vague=false/hedged=false from LLM so deterministic deferred + relative_date smells must downgrade!
+  const extraction = normalizeLlmExtraction(
+    JSON.stringify({
+      decisions: [
+        { id: "D1", settled: true, quote: "bakery website", vague: false, hedged: false, conflict_quotes: [] },
+        { id: "D2", settled: true, quote: "pages TBD", vague: false, hedged: false, conflict_quotes: [] },
+        { id: "F1", settled: true, quote: "online ordering", vague: false, hedged: false, conflict_quotes: [] },
+        { id: "L1", settled: true, quote: "ASAP", vague: false, hedged: false, conflict_quotes: [] },
+        { id: "A2", settled: true, quote: "up to you", vague: false, hedged: false, conflict_quotes: [] },
+      ],
+      extra_items: [],
+    }),
+  );
+
+  const verified = verifyAndAssemble({
+    displayText: source,
+    extraction,
+    smells,
+    provider: "gemini",
+    model: "gemini-3.5-flash-lite",
+    strippedUnicodeTags: 0,
+    escapedDelimiters: 0,
+    latencyMs: 5,
+    warnings: [],
+  });
+
+  // D1 and F1 stay confirmed; D2 ("pages TBD"), L1 ("ASAP"), A2 ("up to you") downgrade deterministically.
+  assert.equal(verified.confirmed_items.length, 2);
+  assert.equal(verified.unclear_items.length, 3);
+
+  const questions = generateDeterministicQuestions({
+    claims: verified.claims,
+    missingDecisions: verified.missing_decisions,
+  });
+
+  // Row 1: D2 + "pages TBD"
+  assert.ok(
+    questions.some(
+      (q) =>
+        q.question ===
+        "You said “pages TBD”. How many pages should the site have? (1, 3–5, 6+)",
+    ),
+  );
+  // Row 2: L1 + "ASAP"
+  assert.ok(
+    questions.some(
+      (q) =>
+        q.question ===
+        "You said “ASAP”. What date do you need this by? Is it fixed (launch, event) or flexible?",
+    ),
+  );
+  // Row 3: B1 missing
+  assert.ok(
+    questions.some(
+      (q) => q.question === "What budget range should I plan around?",
+    ),
+  );
+  // Row 4: C1 missing
+  assert.ok(
+    questions.some(
+      (q) => q.question === "Who will write the text for the pages?",
+    ),
+  );
+  // Row 5: C2 missing
+  assert.ok(
+    questions.some(
+      (q) => q.question === "Who will send photos and the logo, and by when?",
+    ),
+  );
+  // Row 6: R2 missing
+  assert.ok(
+    questions.some(
+      (q) => q.question === "What would make you say “this is finished”?",
+    ),
+  );
+  // Row 7: "up to you" on style (A2)
+  assert.ok(
+    questions.some(
+      (q) =>
+        q.question ===
+        "You said “up to you” about the design. Can you share 1–2 sites you like so we're aligned?",
+    ),
+  );
+});
+
+test("32. §3 Deferred smell detection, reasons, priority precedence, typographic quotes, and <=25 word cap", () => {
+  const openPhrases = [
+    "TBD",
+    "TBC",
+    "to be decided",
+    "not sure yet",
+    "figure out later",
+    "whatever works",
+    "surprise me",
+  ];
+  for (const phrase of openPhrases) {
+    const text = `Details are ${phrase} right now.`;
+    const smells = scanRequirementsSmells(text);
+    const match = smells.find((s) => s.category === "deferred");
+    assert.ok(match, `Expected deferred smell for "${phrase}"`);
+    assert.equal(match.reason, "The client left this open.");
+
+    const verified = verifyAndAssemble({
+      displayText: text,
+      extraction: normalizeLlmExtraction(
+        JSON.stringify({
+          decisions: [
+            { id: "T1", settled: true, quote: phrase, vague: false, hedged: false, conflict_quotes: [] },
+          ],
+          extra_items: [],
+        }),
+      ),
+      smells,
+      provider: "gemini",
+      model: "gemini-3.5-flash-lite",
+      strippedUnicodeTags: 0,
+      escapedDelimiters: 0,
+      latencyMs: 1,
+      warnings: [],
+    });
+    assert.equal(verified.unclear_items[0]?.ambiguity_reason, "The client left this open.");
+    assert.ok(verified.claims.find((c) => c.decisionId === "T1")?.smellTags.includes("deferred"));
+  }
+
+  for (const delegatedPhrase of ["you decide", "up to you"]) {
+    const text = `Font choice is ${delegatedPhrase}.`;
+    const smells = scanRequirementsSmells(text);
+    const match = smells.find((s) => s.category === "deferred");
+    assert.ok(match);
+    assert.equal(
+      match.reason,
+      "The client left this to you. Get the choice confirmed in writing.",
+    );
+
+    const verified = verifyAndAssemble({
+      displayText: text,
+      extraction: normalizeLlmExtraction(
+        JSON.stringify({
+          decisions: [
+            { id: "A2", settled: true, quote: delegatedPhrase, vague: false, hedged: false, conflict_quotes: [] },
+          ],
+          extra_items: [],
+        }),
+      ),
+      smells,
+      provider: "gemini",
+      model: "gemini-3.5-flash-lite",
+      strippedUnicodeTags: 0,
+      escapedDelimiters: 0,
+      latencyMs: 1,
+      warnings: [],
+    });
+    assert.equal(
+      verified.unclear_items[0]?.ambiguity_reason,
+      "The client left this to you. Get the choice confirmed in writing.",
+    );
+  }
+
+  // Priority precedence: conflict > decision-specific > smell > generic; plus <=25 words & typographic quotes.
+  const longQuote =
+    "something flexible that adapts seamlessly across every possible department workflow and edge case tomorrow";
+  const precedenceQuestions = generateDeterministicQuestions({
+    claims: [
+      {
+        id: "u-conflict",
+        domain: "deliverables",
+        decisionId: "D2",
+        status: "unclear",
+        quote: "3 pages",
+        sourceId: "A",
+        start: 0,
+        end: 7,
+        matchType: "exact",
+        smellTags: ["conflict", "vague"],
+        reason: 'Conflicting statements cited: "3 pages" vs "8 pages".',
+      },
+      {
+        id: "u-smell",
+        domain: "timeline",
+        decisionId: "L2",
+        status: "unclear",
+        quote: "end of month",
+        sourceId: "A",
+        start: 10,
+        end: 22,
+        matchType: "exact",
+        smellTags: ["relative_date"],
+        reason: "Relative timeframe needs a concrete calendar date.",
+      },
+      {
+        id: "u-generic-long",
+        domain: "features",
+        status: "unclear",
+        quote: longQuote,
+        sourceId: "A",
+        start: 25,
+        end: 25 + longQuote.length,
+        matchType: "exact",
+        smellTags: [],
+        reason: "Unclear extra item",
+      },
+    ],
+    missingDecisions: [],
+  });
+
+  assert.equal(
+    precedenceQuestions[0].question,
+    "You mention “3 pages” and “8 pages”. Which one applies?",
+  );
+  assert.equal(
+    precedenceQuestions.find((q) => q.domain === "timeline")?.question,
+    "You wrote “end of month”. Which calendar date does that mean?",
+  );
+
+  for (const q of precedenceQuestions) {
+    assert.ok(!q.question.includes('"'), `Found straight quote in: ${q.question}`);
+    if (q.question !== BUNDLED_SCOPE_RISK_QUESTION) {
+      assert.ok(
+        countWords(q.question) <= 25,
+        `Question exceeded 25 words (${countWords(q.question)}): ${q.question}`,
+      );
+    }
+  }
+});
+
+test("33. §3 Bundled 'Before we start' hides when T2/R3/R4 are all confirmed and all non-bundled questions stay <=25 words", () => {
+  const confirmedRisks: Claim[] = (["T2", "R3", "R4"] as const).map(
+    (id, idx) => ({
+      id: `conf-risk-${idx}`,
+      domain: id === "T2" ? "technical" : "responsibilities_acceptance",
+      decisionId: id,
+      status: "confirmed",
+      quote: id === "T2" ? "Vercel" : id === "R3" ? "2 revision rounds" : "client maintains",
+      sourceId: "A",
+      start: idx * 20,
+      end: idx * 20 + 6,
+      matchType: "exact",
+      smellTags: [],
+      reason: "Verified",
+    }),
+  );
+
+  const nonRiskMissing = DECISION_CATALOG.filter(
+    (d) => d.id !== "T2" && d.id !== "R3" && d.id !== "R4",
+  ).map((entry) => ({
+    domain: entry.domain,
+    decision_id: entry.id,
+    priority: entry.priority,
+    topic: `${entry.id} missing`,
+    impact: entry.description,
+  }));
+
+  const withoutBundled = generateDeterministicQuestions({
+    claims: confirmedRisks,
+    missingDecisions: nonRiskMissing,
+  });
+
+  assert.equal(
+    withoutBundled.some((q) => q.question === BUNDLED_SCOPE_RISK_QUESTION),
+    false,
+    "Bundled question must not appear when T2, R3, and R4 are all confirmed",
+  );
+  assert.ok(withoutBundled.filter((q) => q.priority === "P1").length <= 5);
+  assert.ok(withoutBundled.filter((q) => q.priority === "P2").length <= 7);
+
+  for (const q of withoutBundled) {
+    assert.ok(!q.question.includes('"'), `Straight quote found in: ${q.question}`);
+    assert.ok(
+      countWords(q.question) <= 25,
+      `Question exceeded 25 words (${countWords(q.question)}): ${q.question}`,
+    );
+  }
+
+  // If just one (e.g. T2) is unsettled, bundled question appears once in Ask first (P1).
+  const onlyT2Unsettled = generateDeterministicQuestions({
+    claims: confirmedRisks.slice(1),
+    missingDecisions: [
+      {
+        domain: "technical",
+        decision_id: "T2",
+        priority: "P2",
+        topic: "T2 missing",
+        impact: "Hosting",
+      },
+    ],
+  });
+  assert.equal(onlyT2Unsettled.length, 1);
+  assert.equal(onlyT2Unsettled[0].priority, "P1");
+  assert.equal(onlyT2Unsettled[0].question, BUNDLED_SCOPE_RISK_QUESTION);
+});
+
+test("34. §3 Deterministic readiness verdict matches 0 / 1-2 / 3+ open P1 thresholds", () => {
+  assert.equal(getReadinessVerdict(0), "Ready to start");
+  assert.equal(getReadinessVerdict(1), "Almost ready");
+  assert.equal(getReadinessVerdict(2), "Almost ready");
+  assert.equal(getReadinessVerdict(3), "Not ready yet — ask these first");
+  assert.equal(getReadinessVerdict(6), "Not ready yet — ask these first");
+
+  assert.equal(
+    getReadinessVerdict([
+      { priority: "P2" },
+      { priority: "P2" },
+    ]),
+    "Ready to start",
+  );
+  assert.equal(
+    getReadinessVerdict([
+      { priority: "P1" },
+      { priority: "P2" },
+    ]),
+    "Almost ready",
+  );
+  assert.equal(
+    getReadinessVerdict([
+      { priority: "P1" },
+      { priority: "P1" },
+      { priority: "P1" },
+    ]),
+    "Not ready yet — ask these first",
+  );
 });

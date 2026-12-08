@@ -3,6 +3,15 @@
 All notable changes to BriefReady are documented here for Round 2 and Round 3 judging verification.
 
 ## [Unreleased]
+### Changed — 2026-12-08 (UX Simplification §1–§3 Question Logic & Deferred Smells — No UI Changes)
+- Updated `src/lib/pipeline/smell-scanner.ts` and `src/lib/pipeline/schema.ts` to add `deferred` (TBD, TBC, "to be decided", "not sure yet", "figure out later", "you decide", "up to you", "whatever works", "surprise me") and `relative_date` (ASAP, "next week", "next Friday", "end of month", etc.) smell categories plus §3 open vs builder-delegated reasons (`smellCategoryToTag`, `isDelegatedDeferredTerm`).
+- Updated `src/lib/pipeline/span-verifier.ts` and `src/lib/pipeline/llm-client.ts` to deterministically downgrade claims overlapping `deferred`, `relative_date`, or ISO 29148 smell spans to `Unclear` with canonical `smellTags` and §3 ambiguity reasons (raised `VerifiedAnalysisResultSchema.prioritized_questions` max to `13`).
+- Updated `src/lib/pipeline/questions.ts`:
+  - Implemented `conflict > decision-specific > smell > generic` template priority so `D2 + "pages TBD"` asks the page-count question and `L1 + "ASAP"` asks the date question cleanly.
+  - Split `content` questions (`C1` copy in Ask first, `C2` photos/logo and `C3` languages in Ask later) and added `BUNDLED_SCOPE_RISK_QUESTION` ("Before we start", shown once in Ask first only when `T2`/`R3`/`R4` is unsettled).
+  - Enforced `Ask first <= 5 (+ bundled)`, `Ask later <= 7`, `<= 25 words` per regular question (`countWords`, `fitQuotedQuestion`, `fitConflictQuestion`), typographic `“ ”` quotes, and exported `getReadinessVerdict` (`"Ready to start"`, `"Almost ready"`, `"Not ready yet — ask these first"`).
+- Updated `Tests 19–20` and added `Tests 31–34` in `tests/verifier.test.ts` verifying all 7 §3 example rows, `deferred` detection and reasons, template priority precedence, content splitting, bundled scope-risk behavior, word/count limits, typographic quotes, and `getReadinessVerdict` (`36/36` passing).
+
 ### Added — 2026-12-08 (T6: Reliability, Hashed Upstash/Fallback Rate Limiting, Circuit Breaker & `/api/health`)
 - Updated `src/lib/pipeline/rate-limit.ts` (`hashClientIp` using SHA-256 before storage or Redis calls, `UpstashRedisRateLimiter` sliding-window REST implementation for `UPSTASH_REDIS_REST_URL`/`UPSTASH_REDIS_REST_TOKEN` with fail-open fallback to `InMemoryRateLimiter`, and `createRateLimiter` with a one-time startup warning when Upstash env vars are absent) and documented optional env vars in `.env.example`.
 - Added `src/lib/pipeline/circuit-breaker.ts` (`ProviderCircuitBreaker` tracking per-provider failures and skipping Gemini or Groq for 60s after 3 consecutive failures, transitioning through `half_open` on recovery) and updated `src/lib/pipeline/llm-client.ts` (plus `questions.ts` and `.env.example`) with circuit-breaker gating, 1 retry with exponential backoff (skipping non-retryable 401/403/404 model errors), and active default models `gemini-3.5-flash-lite` and `openai/gpt-oss-120b`.

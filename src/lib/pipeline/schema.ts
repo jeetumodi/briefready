@@ -301,6 +301,8 @@ const SmellCategorySchema = z.enum([
   "comparative",
   "loophole",
   "totality",
+  "relative_date",
+  "deferred",
 ] satisfies readonly SmellCategory[]);
 
 export const SmellMatchSchema: z.ZodType<SmellMatch> = z.object({
@@ -339,7 +341,7 @@ export const VerifiedAnalysisResultSchema = z.object({
   confirmed_items: z.array(VerifiedConfirmedItemSchema),
   unclear_items: z.array(VerifiedUnclearItemSchema),
   missing_decisions: z.array(MissingDecisionSchema),
-  prioritized_questions: z.array(PrioritizedQuestionSchema).max(12),
+  prioritized_questions: z.array(PrioritizedQuestionSchema).max(13),
   smell_matches: z.array(SmellMatchSchema),
   editable_brief: EditableBriefSchema,
   deliverables_checklist: z.array(DeliverableChecklistItemSchema),
