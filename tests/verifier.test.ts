@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import {
   DECISION_CATALOG,
@@ -40,11 +42,15 @@ import {
 import { getSupabaseConfig } from "../src/lib/supabase/config.ts";
 import {
   BRIEF_HEADER_DISCLAIMER,
+  buildHighlightAriaLabel,
   buildSourceHighlightSegments,
   computeReadinessSummary,
+  filterIncludedQuestions,
   formatBriefAsMarkdown,
   formatBriefAsPlainText,
   formatQuestionsForCopy,
+  formatTrustStripSummary,
+  getModeBannerInfo,
   syncBriefAfterAuditChange,
 } from "../src/lib/workspace-helpers.ts";
 
@@ -1731,4 +1737,167 @@ test("23. T4: User edits and User-added promotions persist across audit sync wit
     [],
   );
   assert.ok(md.includes("(User-added)"));
+});
+
+test("24. T5 TrustStrip summary and ModeBanner copy formatting", () => {
+  const withDiscarded = formatTrustStripSummary({
+    stats: { verified: 7, discarded: 2, exact: 5, normalized: 2, fuzzy: 0 },
+    readiness: {
+      confirmedDomains: 4,
+      totalDomains: 8,
+      openP1Questions: 3,
+      text: "4 of 8 domains confirmed. 3 P1 questions open.",
+    },
+  });
+  assert.equal(
+    withDiscarded.summaryLine,
+    "7 of 9 quotes verified · 2 discarded · 4/8 domains confirmed · 3 P1 questions open",
+  );
+  assert.equal(
+    withDiscarded.discardedNotice,
+    "2 AI suggestions were removed because they could not be found in your text.",
+  );
+
+  const singularDiscarded = formatTrustStripSummary({
+    stats: { verified: 3, discarded: 1, exact: 3, normalized: 0, fuzzy: 0 },
+    readiness: {
+      confirmedDomains: 2,
+      totalDomains: 8,
+      openP1Questions: 5,
+      text: "2 of 8 domains confirmed. 5 P1 questions open.",
+    },
+  });
+  assert.equal(
+    singularDiscarded.discardedNotice,
+    "1 AI suggestion was removed because it could not be found in your text.",
+  );
+
+  const noneDiscarded = formatTrustStripSummary({
+    stats: { verified: 6, discarded: 0, exact: 6, normalized: 0, fuzzy: 0 },
+    readiness: {
+      confirmedDomains: 5,
+      totalDomains: 8,
+      openP1Questions: 1,
+      text: "5 of 8 domains confirmed. 1 P1 question open.",
+    },
+  });
+  assert.equal(noneDiscarded.discardedNotice, null);
+
+  assert.equal(
+    getModeBannerInfo({
+      provider: "offline-fallback",
+      model: "deterministic",
+      latency_ms: 4,
+      downgraded_count: 0,
+      stripped_unicode_tags: 0,
+      escaped_delimiters: 0,
+      warnings: [],
+    })?.message,
+    "Offline mode: AI quota reached. Results are simpler but still verified.",
+  );
+  assert.ok(
+    getModeBannerInfo({
+      provider: "groq",
+      model: "llama-3.3-70b-versatile",
+      latency_ms: 120,
+      downgraded_count: 0,
+      stripped_unicode_tags: 0,
+      escaped_delimiters: 0,
+      warnings: [],
+    })?.message.includes("Failover mode"),
+  );
+  assert.equal(
+    getModeBannerInfo({
+      provider: "gemini",
+      model: "gemini-2.5-flash",
+      latency_ms: 100,
+      downgraded_count: 0,
+      stripped_unicode_tags: 0,
+      escaped_delimiters: 0,
+      warnings: [],
+    }),
+    null,
+  );
+});
+
+test("25. T5 Source highlight aria-label and Questions include/exclude filtering", () => {
+  const ariaLabel = buildHighlightAriaLabel(
+    {
+      id: "conf-1",
+      start: 0,
+      end: 14,
+      status: "Confirmed",
+      domainLabel: "Deliverables",
+      summary: "5-page website",
+    },
+    "5-page website",
+  );
+  assert.equal(ariaLabel, "Confirmed: Deliverables, quote: 5-page website");
+
+  const questions = [
+    {
+      id: "q-p1-a",
+      priority: "P1" as const,
+      domain: "budget" as const,
+      question: "What is the approved budget range?",
+      rationale: "Needed before quoting.",
+    },
+    {
+      id: "q-p1-b",
+      priority: "P1" as const,
+      domain: "timeline" as const,
+      question: "What calendar launch date do you need?",
+      rationale: "Needed before scheduling.",
+    },
+    {
+      id: "q-p2-c",
+      priority: "P2" as const,
+      domain: "content" as const,
+      question: "Who provides brand copy?",
+      rationale: "Clarifies content responsibility.",
+    },
+  ];
+
+  const included = filterIncludedQuestions(questions, new Set(["q-p1-b"]));
+  assert.deepEqual(
+    included.map((q) => q.id),
+    ["q-p1-a", "q-p2-c"],
+  );
+
+  const formatted = formatQuestionsForCopy(included, "markdown");
+  assert.ok(formatted.includes("What is the approved budget range?"));
+  assert.ok(!formatted.includes("What calendar launch date do you need?"));
+  assert.ok(formatted.includes("Who provides brand copy?"));
+});
+
+test("26. T5 Design System v2 flat UI check: zero gradients, shadows, backdrop-blur, spin, or sub-12px fonts", () => {
+  const targetDirs = [
+    path.resolve("src/components"),
+    path.resolve("src/app"),
+  ];
+  const files: string[] = [];
+  function collectFiles(dir: string) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        collectFiles(fullPath);
+      } else if (/\.(tsx?|css)$/.test(entry.name)) {
+        files.push(fullPath);
+      }
+    }
+  }
+  targetDirs.forEach(collectFiles);
+  assert.ok(files.length >= 8, "Expected UI component and app files");
+
+  const forbidden =
+    /bg-gradient-|linear-gradient|radial-gradient|\bshadow-|box-shadow\s*:|backdrop-blur|animate-spin|text-\[10px\]|text-\[11px\]/;
+  const violations: string[] = [];
+  for (const file of files) {
+    const content = fs.readFileSync(file, "utf8");
+    const match = forbidden.exec(content);
+    if (match) {
+      violations.push(`${path.relative(process.cwd(), file)}: ${match[0]}`);
+    }
+  }
+  assert.deepEqual(violations, []);
 });

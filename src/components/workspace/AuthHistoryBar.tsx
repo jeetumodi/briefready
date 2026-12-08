@@ -6,7 +6,6 @@ import {
   BookmarkPlus,
   Check,
   FolderOpen,
-  Loader2,
   LogIn,
   LogOut,
   Trash2,
@@ -115,7 +114,7 @@ export function AuthHistoryBar({
 
   if (!supabaseEnabled) {
     return (
-      <span className="rounded border border-[#D0D7DE] bg-[#F1F3F5] px-2.5 py-1 font-mono text-[11px] font-medium text-[#4B5563]">
+      <span className="rounded border border-[#D0D7DE] bg-[#F1F3F5] px-2.5 py-1 font-mono text-xs font-medium text-[#4B5563]">
         Guest Mode · Zero DB Writes
       </span>
     );
@@ -230,13 +229,13 @@ export function AuthHistoryBar({
     <div className="relative flex flex-wrap items-center gap-2">
       {!user ? (
         <>
-          <span className="rounded border border-[#D0D7DE] bg-[#F1F3F5] px-2.5 py-1 font-mono text-[11px] font-medium text-[#4B5563]">
+          <span className="rounded border border-[#D0D7DE] bg-[#F1F3F5] px-2.5 py-1 font-mono text-xs font-medium text-[#4B5563]">
             Guest Mode
           </span>
           <button
             type="button"
             onClick={() => setShowSignInModal(true)}
-            className="inline-flex items-center gap-1.5 rounded border border-[#D0D7DE] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] hover:bg-[#F1F3F5]"
+            className="inline-flex min-h-[28px] items-center gap-1.5 rounded border border-[#D0D7DE] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] hover:border-[#6B7280] hover:bg-[#F1F3F5]"
           >
             <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
             Sign in to Save History
@@ -244,7 +243,7 @@ export function AuthHistoryBar({
         </>
       ) : (
         <>
-          <span className="max-w-[180px] truncate rounded border border-[#86EFAC] bg-[#DCFCE7] px-2.5 py-1 font-mono text-[11px] font-medium text-[#14532D]">
+          <span className="max-w-[180px] truncate rounded border border-[#86EFAC] bg-[#DCFCE7] px-2.5 py-1 font-mono text-xs font-medium text-[#14532D]">
             {user.email ?? "Signed in"}
           </span>
 
@@ -253,20 +252,20 @@ export function AuthHistoryBar({
               type="button"
               disabled={isSavingBrief}
               onClick={handleSaveCurrentBrief}
-              className="inline-flex items-center gap-1.5 rounded bg-[#1D4ED8] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#1E40AF] disabled:opacity-50"
+              className="inline-flex min-h-[28px] items-center gap-1.5 rounded bg-[#1D4ED8] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#1E40AF] disabled:bg-[#E5E7EB] disabled:text-[#6B7280]"
             >
-              {isSavingBrief ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              ) : justSaved ? (
+              {justSaved ? (
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
               ) : (
                 <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              {justSaved
-                ? "Saved"
-                : activeSavedBriefId
-                  ? "Update Saved"
-                  : "Save Brief"}
+              {isSavingBrief
+                ? "Saving…"
+                : justSaved
+                  ? "Saved"
+                  : activeSavedBriefId
+                    ? "Update Saved"
+                    : "Save Brief"}
             </button>
           )}
 
@@ -276,7 +275,7 @@ export function AuthHistoryBar({
               setShowHistoryDrawer((prev) => !prev);
               void fetchSavedBriefs();
             }}
-            className="inline-flex items-center gap-1.5 rounded border border-[#D0D7DE] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] hover:bg-[#F1F3F5]"
+            className="inline-flex min-h-[28px] items-center gap-1.5 rounded border border-[#D0D7DE] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] hover:border-[#6B7280] hover:bg-[#F1F3F5]"
           >
             <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
             History ({savedBriefs.length})
@@ -286,7 +285,7 @@ export function AuthHistoryBar({
             type="button"
             onClick={handleSignOut}
             aria-label="Sign out"
-            className="inline-flex items-center gap-1 rounded border border-[#D0D7DE] bg-white px-2 py-1 text-xs font-medium text-[#4B5563] hover:bg-[#F1F3F5] hover:text-[#111827]"
+            className="inline-flex min-h-[28px] items-center gap-1 rounded border border-[#D0D7DE] bg-white px-2.5 py-1 text-xs font-medium text-[#4B5563] hover:border-[#6B7280] hover:bg-[#F1F3F5] hover:text-[#111827]"
           >
             <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
             Sign out
@@ -368,12 +367,9 @@ export function AuthHistoryBar({
                 <button
                   type="submit"
                   disabled={isSendingLink}
-                  className="inline-flex items-center gap-1.5 rounded bg-[#1D4ED8] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E40AF] disabled:opacity-50"
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-[#1D4ED8] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E40AF] disabled:bg-[#E5E7EB] disabled:text-[#6B7280]"
                 >
-                  {isSendingLink && (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  )}
-                  Send Magic Link
+                  {isSendingLink ? "Sending…" : "Send Magic Link"}
                 </button>
               </div>
             </form>
@@ -394,7 +390,7 @@ export function AuthHistoryBar({
                 <h2 className="text-sm font-semibold text-[#111827]">
                   Saved Brief History
                 </h2>
-                <p className="font-mono text-[11px] text-[#4B5563]">
+                <p className="font-mono text-xs text-[#4B5563]">
                   Protected by Supabase RLS (owner-only)
                 </p>
               </div>
@@ -402,7 +398,7 @@ export function AuthHistoryBar({
                 type="button"
                 onClick={() => setShowHistoryDrawer(false)}
                 aria-label="Close history panel"
-                className="rounded p-1 text-[#4B5563] hover:bg-[#F1F3F5]"
+                className="inline-flex min-h-[28px] min-w-[28px] items-center justify-center rounded p-1 text-[#4B5563] hover:bg-[#F1F3F5]"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -416,9 +412,8 @@ export function AuthHistoryBar({
               )}
 
               {isLoadingBriefs ? (
-                <div className="flex items-center gap-2 py-6 text-xs text-[#4B5563]">
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  Loading saved briefs...
+                <div className="py-6 text-xs text-[#4B5563]">
+                  Loading saved briefs…
                 </div>
               ) : savedBriefs.length === 0 ? (
                 <p className="py-6 text-center text-xs text-[#4B5563]">
@@ -450,7 +445,7 @@ export function AuthHistoryBar({
                         </button>
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[11px] text-[#4B5563]">
+                        <span className="font-mono text-xs text-[#4B5563]">
                           {new Date(record.updated_at).toLocaleDateString(
                             "en-US",
                             {
@@ -467,7 +462,7 @@ export function AuthHistoryBar({
                             onLoadSavedBrief(record);
                             setShowHistoryDrawer(false);
                           }}
-                          className="rounded border border-[#D0D7DE] bg-[#F8F9FA] px-2.5 py-1 text-xs font-medium text-[#111827] hover:bg-[#F1F3F5]"
+                          className="min-h-[28px] rounded border border-[#D0D7DE] bg-[#F8F9FA] px-2.5 py-1 text-xs font-medium text-[#111827] hover:border-[#6B7280] hover:bg-[#F1F3F5]"
                         >
                           Open Brief
                         </button>

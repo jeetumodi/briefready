@@ -8,6 +8,7 @@ import {
   type MissingDecision,
   type PrioritizedQuestion,
   type VerificationMethod,
+  type VerificationStats,
   type VerifiedAnalysisResult,
   type VerifiedConfirmedItem,
   type VerifiedUnclearItem,
@@ -365,6 +366,57 @@ export function formatBriefAsPlainText(
   }
 
   return lines.join("\n").trim();
+}
+
+export function buildHighlightAriaLabel(
+  span: SourceHighlightSpan,
+  quoteText: string,
+): string {
+  return `${span.status}: ${span.domainLabel}, quote: ${quoteText}`;
+}
+
+export function formatTrustStripSummary(params: {
+  stats: VerificationStats;
+  readiness: ReadinessSummary;
+}): {
+  summaryLine: string;
+  discardedNotice: string | null;
+} {
+  const totalChecked = params.stats.verified + params.stats.discarded;
+  const summaryLine = `${params.stats.verified} of ${totalChecked} quotes verified · ${params.stats.discarded} discarded · ${params.readiness.confirmedDomains}/${params.readiness.totalDomains} domains confirmed · ${params.readiness.openP1Questions} P1 questions open`;
+  const discardedNotice =
+    params.stats.discarded > 0
+      ? `${params.stats.discarded} AI suggestion${params.stats.discarded === 1 ? " was" : "s were"} removed because ${params.stats.discarded === 1 ? "it" : "they"} could not be found in your text.`
+      : null;
+
+  return { summaryLine, discardedNotice };
+}
+
+export function getModeBannerInfo(
+  meta: VerifiedAnalysisResult["meta"],
+): { label: string; message: string } | null {
+  if (meta.provider === "offline-fallback") {
+    return {
+      label: "Offline mode",
+      message:
+        "Offline mode: AI quota reached. Results are simpler but still verified.",
+    };
+  }
+  if (meta.provider === "groq") {
+    return {
+      label: "Failover mode",
+      message: `Failover mode: primary Gemini unavailable — using Groq (${meta.model}). Quotes remain verified.`,
+    };
+  }
+  return null;
+}
+
+export function filterIncludedQuestions(
+  questions: PrioritizedQuestion[],
+  excludedIds: Set<string>,
+): PrioritizedQuestion[] {
+  if (excludedIds.size === 0) return questions;
+  return questions.filter((q) => !excludedIds.has(q.id));
 }
 
 export type QuestionCopyFormat = "email" | "chat" | "markdown";

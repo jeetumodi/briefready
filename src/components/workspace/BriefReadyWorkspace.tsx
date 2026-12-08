@@ -5,11 +5,13 @@ import {
   CheckSquare,
   ClipboardList,
   FileCheck2,
+  FileText,
   ListChecks,
   MessageSquareQuote,
   ShieldCheck,
 } from "lucide-react";
 import { UNRESOLVED_FALLBACK } from "@/lib/pipeline/hygiene";
+import { SYNTHETIC_SAMPLES } from "@/lib/pipeline/samples";
 import {
   BRIEF_DOMAIN_MAP,
   type AuditStatus,
@@ -23,6 +25,7 @@ import {
 } from "@/lib/pipeline/schema";
 import type { SmellMatch } from "@/lib/pipeline/smell-scanner";
 import {
+  computeReadinessSummary,
   extractMissingDecisionsWithIds,
   syncBriefAfterAuditChange,
   type SourceHighlightSpan,
@@ -33,11 +36,14 @@ import type { SavedBriefRecord } from "@/lib/supabase/briefs-schema";
 import { AuditPanel } from "./AuditPanel";
 import { AuthHistoryBar } from "./AuthHistoryBar";
 import { BriefEditor } from "./BriefEditor";
+import { ModeBanner } from "./ModeBanner";
 import { QuestionsPanel } from "./QuestionsPanel";
 import { SourcePane } from "./SourcePane";
 import { StatusBadge } from "./StatusBadge";
+import { TrustStrip } from "./TrustStrip";
 
 type WorkspaceTab = "audit" | "brief" | "questions";
+type MobileWorkspaceTab = "source" | WorkspaceTab;
 
 function formatProviderLabel(meta: VerifiedAnalysisResult["meta"]): string {
   switch (meta.provider) {
@@ -82,15 +88,27 @@ export function BriefReadyWorkspace() {
   >(new Set());
   const [checklist, setChecklist] = useState<UiDeliverableChecklistItem[]>([]);
   const [questions, setQuestions] = useState<PrioritizedQuestion[]>([]);
+  const [excludedQuestionIds, setExcludedQuestionIds] = useState<Set<string>>(
+    new Set(),
+  );
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("audit");
+  const [mobileTab, setMobileTab] = useState<MobileWorkspaceTab>("source");
   const [activeHighlightId, setActiveHighlightId] = useState<string | null>(
     null,
   );
+  const [auditFocusSeq, setAuditFocusSeq] = useState(0);
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [lastAnalysisResult, setLastAnalysisResult] =
     useState<VerifiedAnalysisResult | null>(null);
   const [activeSavedBriefId, setActiveSavedBriefId] = useState<string | null>(
     null,
+  );
+
+  const readiness = useMemo(
+    () =>
+      editableBrief ? computeReadinessSummary(editableBrief, questions) : null,
+    [editableBrief, questions],
   );
 
   const highlights: SourceHighlightSpan[] = useMemo(() => {
@@ -119,6 +137,7 @@ export function BriefReadyWorkspace() {
     const payloadText = textOverride ?? rawInput;
     setIsAnalyzing(true);
     setErrorMessage(null);
+    setLiveAnnouncement("Analyzing client request.");
 
     try {
       const response = await fetch("/api/analyze", {
@@ -129,15 +148,20 @@ export function BriefReadyWorkspace() {
 
       const data = await response.json();
       if (!response.ok) {
-        setErrorMessage(
+        const message =
           typeof data?.error === "string"
             ? data.error
-            : "Unable to analyze this request. Please check your input and try again.",
-        );
+            : "Unable to analyze this request. Please check your input and try again.";
+        setErrorMessage(message);
+        setLiveAnnouncement(message);
         return;
       }
 
       const result = data as VerifiedAnalysisResult;
+      const nextReadiness = computeReadinessSummary(
+        result.editable_brief,
+        result.prioritized_questions,
+      );
       setLastAnalysisResult(result);
       setActiveSavedBriefId(null);
       setAnalysisMeta(result.meta);
@@ -152,15 +176,22 @@ export function BriefReadyWorkspace() {
       setUserAddedDomains(new Set());
       setChecklist(result.deliverables_checklist);
       setQuestions(result.prioritized_questions);
+      setExcludedQuestionIds(new Set());
       setActiveHighlightId(
         result.confirmed_items[0]?.id ?? result.unclear_items[0]?.id ?? null,
       );
+      setAuditFocusSeq(0);
       setIsEditingInput(false);
       setActiveTab("audit");
-    } catch {
-      setErrorMessage(
-        "Network error while contacting /api/analyze. Please verify the server is running and try again.",
+      setMobileTab("audit");
+      setLiveAnnouncement(
+        `Analysis complete. ${result.stats.verified} of ${result.stats.verified + result.stats.discarded} quotes verified. ${result.stats.discarded} discarded. ${nextReadiness.text}`,
       );
+    } catch {
+      const message =
+        "Network error while contacting /api/analyze. Please verify the server is running and try again.";
+      setErrorMessage(message);
+      setLiveAnnouncement(message);
     } finally {
       setIsAnalyzing(false);
     }
@@ -184,12 +215,33 @@ export function BriefReadyWorkspace() {
     setUserAddedDomains(new Set());
     setChecklist([]);
     setQuestions([]);
+    setExcludedQuestionIds(new Set());
     setActiveHighlightId(null);
+    setAuditFocusSeq(0);
+    setMobileTab("source");
+    setLiveAnnouncement("Workspace cleared.");
   }
 
-  function handleSelectHighlight(highlightId: string) {
+  function handleSelectHeaderSample(sampleId: string) {
+    const sample = SYNTHETIC_SAMPLES.find((s) => s.id === sampleId);
+    if (!sample) return;
+    setRawInput(sample.text);
+    setIsEditingInput(true);
+    setMobileTab("source");
+    void handleAnalyze(sample.text);
+  }
+
+  function handleSelectHighlight(
+    highlightId: string,
+    fromSourcePane = false,
+  ) {
     setActiveHighlightId(highlightId);
     setIsEditingInput(false);
+    if (fromSourcePane) {
+      setActiveTab("audit");
+      setMobileTab("audit");
+      setAuditFocusSeq((prev) => prev + 1);
+    }
   }
 
   function handleSelectEvidenceByStart(start: number, end: number) {
@@ -199,6 +251,7 @@ export function BriefReadyWorkspace() {
     if (matched) {
       setActiveHighlightId(matched.id);
       setIsEditingInput(false);
+      setMobileTab("source");
     }
   }
 
@@ -502,6 +555,24 @@ export function BriefReadyWorkspace() {
 
   function handleDeleteQuestion(id: string) {
     setQuestions((prev) => prev.filter((q) => q.id !== id));
+    setExcludedQuestionIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  }
+
+  function handleToggleIncludeQuestion(id: string) {
+    setExcludedQuestionIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
   }
 
   function handleLoadSavedBrief(record: SavedBriefRecord) {
@@ -521,12 +592,16 @@ export function BriefReadyWorkspace() {
     setUserAddedDomains(new Set());
     setChecklist(record.deliverables_json);
     setQuestions(record.questions_json);
+    setExcludedQuestionIds(new Set());
     setActiveHighlightId(
       analysis.confirmed_items[0]?.id ?? analysis.unclear_items[0]?.id ?? null,
     );
+    setAuditFocusSeq(0);
     setIsEditingInput(false);
     setActiveTab("brief");
+    setMobileTab("brief");
     setErrorMessage(null);
+    setLiveAnnouncement("Loaded saved project brief.");
   }
 
   function buildSavePayload() {
@@ -541,9 +616,27 @@ export function BriefReadyWorkspace() {
   }
 
   const hasResults = editableBrief !== null;
+  const trustStats = lastAnalysisResult?.stats ?? {
+    verified: confirmedItems.length + unclearItems.length,
+    discarded: analysisMeta?.downgraded_count ?? 0,
+    exact: confirmedItems.length + unclearItems.length,
+    normalized: 0,
+    fuzzy: 0,
+  };
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F8F9FA] text-[#111827]">
+      <a
+        href="#main-workspace"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded focus:border focus:border-[#111827] focus:bg-white focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-[#111827]"
+      >
+        Skip to main content
+      </a>
+
+      <div aria-live="polite" aria-atomic="true" className="sr-only">
+        {liveAnnouncement}
+      </div>
+
       {/* Top Editorial Header */}
       <header className="border-b border-[#D0D7DE] bg-white">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
@@ -556,7 +649,7 @@ export function BriefReadyWorkspace() {
                 <h1 className="text-base font-bold tracking-tight text-[#111827]">
                   BriefReady
                 </h1>
-                <span className="rounded border border-[#D0D7DE] bg-[#F1F3F5] px-1.5 py-0.5 font-mono text-[11px] font-medium text-[#4B5563]">
+                <span className="rounded border border-[#D0D7DE] bg-[#F1F3F5] px-1.5 py-0.5 font-mono text-xs font-medium text-[#4B5563]">
                   Project Brief Review
                 </span>
               </div>
@@ -567,9 +660,30 @@ export function BriefReadyWorkspace() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Load sample request"
+              value=""
+              disabled={isAnalyzing}
+              onChange={(event) => {
+                if (event.target.value) {
+                  handleSelectHeaderSample(event.target.value);
+                }
+              }}
+              className="min-h-[32px] rounded border border-[#6B7280] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] hover:border-[#111827] disabled:bg-[#F3F4F6] disabled:text-[#6B7280]"
+            >
+              <option value="" disabled>
+                Samples ▾
+              </option>
+              {SYNTHETIC_SAMPLES.map((sample) => (
+                <option key={sample.id} value={sample.id}>
+                  {sample.label}
+                </option>
+              ))}
+            </select>
+
             {analysisMeta && (
               <>
-                <span className="inline-flex items-center gap-1.5 rounded border border-[#D0D7DE] bg-[#F8F9FA] px-2.5 py-1 font-mono text-[11px] text-[#111827]">
+                <span className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-[#D0D7DE] bg-[#F8F9FA] px-2.5 py-1 font-mono text-xs text-[#111827]">
                   <ShieldCheck
                     className="h-3.5 w-3.5 text-[#14532D]"
                     aria-hidden="true"
@@ -577,7 +691,7 @@ export function BriefReadyWorkspace() {
                   {formatProviderLabel(analysisMeta)} · {analysisMeta.latency_ms}ms
                 </span>
                 {analysisMeta.downgraded_count > 0 && (
-                  <span className="rounded border border-[#FCA5A5] bg-[#FEE2E2] px-2.5 py-1 font-mono text-[11px] font-medium text-[#7F1D1D]">
+                  <span className="inline-flex min-h-[32px] items-center rounded border border-[#FCA5A5] bg-[#FEE2E2] px-2.5 py-1 font-mono text-xs font-medium text-[#7F1D1D]">
                     {analysisMeta.downgraded_count} unverified claim
                     {analysisMeta.downgraded_count === 1 ? "" : "s"} downgraded
                   </span>
@@ -595,10 +709,90 @@ export function BriefReadyWorkspace() {
         </div>
       </header>
 
+      {hasResults && readiness && (
+        <TrustStrip stats={trustStats} readiness={readiness} />
+      )}
+
       {/* Main Split-Pane Workspace */}
-      <main className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 gap-5 px-4 py-5 sm:px-6 lg:grid-cols-12">
+      <main
+        id="main-workspace"
+        className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 gap-5 px-4 py-5 sm:px-6 lg:grid-cols-12"
+      >
+        {/* Mobile (< 1024px) Single-Pane 4-Tab Bar */}
+        <nav
+          aria-label="Mobile workspace sections"
+          className="col-span-1 flex flex-wrap items-center gap-1 rounded-md border border-[#D0D7DE] bg-white p-1.5 lg:hidden"
+        >
+          <button
+            type="button"
+            onClick={() => setMobileTab("source")}
+            className={`inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold ${
+              mobileTab === "source"
+                ? "bg-[#1D4ED8] text-white"
+                : "text-[#4B5563] hover:bg-[#F1F3F5] hover:text-[#111827]"
+            }`}
+          >
+            <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Source</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileTab("audit");
+              setActiveTab("audit");
+            }}
+            className={`inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold ${
+              mobileTab === "audit"
+                ? "bg-[#1D4ED8] text-white"
+                : "text-[#4B5563] hover:bg-[#F1F3F5] hover:text-[#111827]"
+            }`}
+          >
+            <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Audit</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!hasResults}
+            onClick={() => {
+              setMobileTab("brief");
+              setActiveTab("brief");
+            }}
+            className={`inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
+              mobileTab === "brief"
+                ? "bg-[#1D4ED8] text-white"
+                : "text-[#4B5563] hover:bg-[#F1F3F5] hover:text-[#111827]"
+            }`}
+          >
+            <CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Brief</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!hasResults}
+            onClick={() => {
+              setMobileTab("questions");
+              setActiveTab("questions");
+            }}
+            className={`inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
+              mobileTab === "questions"
+                ? "bg-[#1D4ED8] text-white"
+                : "text-[#4B5563] hover:bg-[#F1F3F5] hover:text-[#111827]"
+            }`}
+          >
+            <MessageSquareQuote className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Questions</span>
+          </button>
+        </nav>
+
         {/* Left Pane: Persistent Original Request */}
-        <div className="lg:col-span-5 lg:self-start lg:sticky lg:top-5">
+        <div
+          className={`${
+            mobileTab === "source" ? "block" : "hidden"
+          } lg:sticky lg:top-5 lg:col-span-5 lg:block lg:self-start`}
+        >
           <SourcePane
             rawInput={rawInput}
             onChangeInput={setRawInput}
@@ -609,10 +803,7 @@ export function BriefReadyWorkspace() {
             displayText={displayText}
             highlights={highlights}
             activeHighlightId={activeHighlightId}
-            onSelectHighlight={(id) => {
-              handleSelectHighlight(id);
-              setActiveTab("audit");
-            }}
+            onSelectHighlight={(id) => handleSelectHighlight(id, true)}
             isEditingInput={isEditingInput}
             onToggleEditInput={setIsEditingInput}
             smellCount={smellMatches.length}
@@ -621,7 +812,11 @@ export function BriefReadyWorkspace() {
         </div>
 
         {/* Right Pane: Audit | Confirmed-Only Brief | P1/P2 Questions */}
-        <div className="flex flex-col gap-4 lg:col-span-7">
+        <div
+          className={`${
+            mobileTab === "source" ? "hidden" : "flex"
+          } flex-col gap-4 lg:col-span-7 lg:flex`}
+        >
           {!hasResults ? (
             <section
               aria-label="Verify-Before-Write pipeline overview"
@@ -675,15 +870,18 @@ export function BriefReadyWorkspace() {
             </section>
           ) : (
             <>
-              {/* Workspace Tab Bar */}
+              {/* Workspace Tab Bar (Desktop >= 1024px) */}
               <nav
                 aria-label="Workspace output views"
-                className="flex flex-wrap items-center gap-1 rounded-md border border-[#D0D7DE] bg-white p-1.5"
+                className="hidden flex-wrap items-center gap-1 rounded-md border border-[#D0D7DE] bg-white p-1.5 lg:flex"
               >
                 <button
                   type="button"
-                  onClick={() => setActiveTab("audit")}
-                  className={`inline-flex items-center gap-2 rounded px-3 py-2 text-xs font-semibold transition-colors ${
+                  onClick={() => {
+                    setActiveTab("audit");
+                    setMobileTab("audit");
+                  }}
+                  className={`inline-flex min-h-[36px] items-center gap-2 rounded px-3 py-1.5 text-xs font-semibold ${
                     activeTab === "audit"
                       ? "bg-[#1D4ED8] text-white"
                       : "text-[#4B5563] hover:bg-[#F1F3F5] hover:text-[#111827]"
@@ -692,9 +890,9 @@ export function BriefReadyWorkspace() {
                   <ClipboardList className="h-4 w-4" aria-hidden="true" />
                   <span>Three-State Audit</span>
                   <span
-                    className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${
+                    className={`rounded px-1.5 py-0.5 font-mono text-xs ${
                       activeTab === "audit"
-                        ? "bg-white/20 text-white"
+                        ? "bg-[#1E40AF] text-white"
                         : "bg-[#F1F3F5] text-[#111827]"
                     }`}
                   >
@@ -706,8 +904,11 @@ export function BriefReadyWorkspace() {
 
                 <button
                   type="button"
-                  onClick={() => setActiveTab("brief")}
-                  className={`inline-flex items-center gap-2 rounded px-3 py-2 text-xs font-semibold transition-colors ${
+                  onClick={() => {
+                    setActiveTab("brief");
+                    setMobileTab("brief");
+                  }}
+                  className={`inline-flex min-h-[36px] items-center gap-2 rounded px-3 py-1.5 text-xs font-semibold ${
                     activeTab === "brief"
                       ? "bg-[#1D4ED8] text-white"
                       : "text-[#4B5563] hover:bg-[#F1F3F5] hover:text-[#111827]"
@@ -716,15 +917,15 @@ export function BriefReadyWorkspace() {
                   <CheckSquare className="h-4 w-4" aria-hidden="true" />
                   <span>Confirmed-Only Brief</span>
                   <span
-                    className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${
+                    className={`rounded px-1.5 py-0.5 font-mono text-xs ${
                       activeTab === "brief"
-                        ? "bg-white/20 text-white"
+                        ? "bg-[#1E40AF] text-white"
                         : "bg-[#F1F3F5] text-[#111827]"
                     }`}
                   >
                     {confirmedItems.length > 0 ? (
                       <span className="inline-flex items-center gap-1">
-                        <ListChecks className="h-3 w-3" aria-hidden="true" />
+                        <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
                         {checklist.length}
                       </span>
                     ) : (
@@ -735,8 +936,11 @@ export function BriefReadyWorkspace() {
 
                 <button
                   type="button"
-                  onClick={() => setActiveTab("questions")}
-                  className={`inline-flex items-center gap-2 rounded px-3 py-2 text-xs font-semibold transition-colors ${
+                  onClick={() => {
+                    setActiveTab("questions");
+                    setMobileTab("questions");
+                  }}
+                  className={`inline-flex min-h-[36px] items-center gap-2 rounded px-3 py-1.5 text-xs font-semibold ${
                     activeTab === "questions"
                       ? "bg-[#1D4ED8] text-white"
                       : "text-[#4B5563] hover:bg-[#F1F3F5] hover:text-[#111827]"
@@ -745,9 +949,9 @@ export function BriefReadyWorkspace() {
                   <MessageSquareQuote className="h-4 w-4" aria-hidden="true" />
                   <span>Client Questions</span>
                   <span
-                    className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${
+                    className={`rounded px-1.5 py-0.5 font-mono text-xs ${
                       activeTab === "questions"
-                        ? "bg-white/20 text-white"
+                        ? "bg-[#1E40AF] text-white"
                         : "bg-[#F1F3F5] text-[#111827]"
                     }`}
                   >
@@ -756,8 +960,10 @@ export function BriefReadyWorkspace() {
                 </button>
               </nav>
 
+              {analysisMeta && <ModeBanner meta={analysisMeta} />}
+
               {analysisMeta && analysisMeta.warnings.length > 0 && (
-                <div className="rounded-md border border-[#FCD34D] bg-[#FEF3C7]/60 px-3.5 py-2 text-xs text-[#78350F]">
+                <div className="rounded-md border border-[#FCD34D] bg-[#FEF3C7] px-3.5 py-2 text-xs text-[#78350F]">
                   {analysisMeta.warnings.map((warning, idx) => (
                     <p key={idx}>{warning}</p>
                   ))}
@@ -771,7 +977,8 @@ export function BriefReadyWorkspace() {
                   missingDecisions={missingDecisions}
                   smellMatches={smellMatches}
                   activeHighlightId={activeHighlightId}
-                  onSelectHighlight={handleSelectHighlight}
+                  focusRequestSeq={auditFocusSeq}
+                  onSelectHighlight={(id) => handleSelectHighlight(id, false)}
                   onReclassify={handleReclassify}
                 />
               )}
@@ -795,6 +1002,8 @@ export function BriefReadyWorkspace() {
               {activeTab === "questions" && (
                 <QuestionsPanel
                   questions={questions}
+                  excludedQuestionIds={excludedQuestionIds}
+                  onToggleIncludeQuestion={handleToggleIncludeQuestion}
                   onUpdateQuestion={handleUpdateQuestion}
                   onAddQuestion={handleAddQuestion}
                   onDeleteQuestion={handleDeleteQuestion}

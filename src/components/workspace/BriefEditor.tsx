@@ -103,7 +103,7 @@ export function BriefEditor({
             <button
               type="button"
               onClick={() => handleCopy("markdown")}
-              className="inline-flex items-center gap-1.5 rounded border border-[#D0D7DE] bg-white px-3 py-1.5 text-xs font-medium text-[#111827] hover:bg-[#F1F3F5]"
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-[#D0D7DE] bg-white px-3 py-1.5 text-xs font-medium text-[#111827] hover:border-[#6B7280] hover:bg-[#F1F3F5]"
             >
               {copiedMode === "markdown" ? (
                 <Check className="h-3.5 w-3.5 text-[#14532D]" aria-hidden="true" />
@@ -116,7 +116,7 @@ export function BriefEditor({
             <button
               type="button"
               onClick={() => handleCopy("plain")}
-              className="inline-flex items-center gap-1.5 rounded bg-[#1D4ED8] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E40AF]"
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-[#1D4ED8] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E40AF]"
             >
               {copiedMode === "plain" ? (
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
@@ -125,6 +125,22 @@ export function BriefEditor({
               )}
               {copiedMode === "plain" ? "Copied Text" : "Copy Plain Text"}
             </button>
+
+            <span
+              role="status"
+              aria-live="polite"
+              className={
+                copiedMode
+                  ? "rounded border border-[#86EFAC] bg-[#DCFCE7] px-2 py-1 font-mono text-xs font-medium text-[#14532D]"
+                  : "sr-only"
+              }
+            >
+              {copiedMode === "markdown"
+                ? "Copied Markdown"
+                : copiedMode === "plain"
+                  ? "Copied Plain Text"
+                  : ""}
+            </span>
           </div>
         </div>
 
@@ -156,7 +172,7 @@ export function BriefEditor({
                   </h4>
                   <StatusBadge status={entry.status} compact />
                   {entry.user_added && (
-                    <span className="inline-flex items-center gap-1 rounded border border-[#93C5FD] bg-[#EFF6FF] px-2 py-0.5 font-mono text-[11px] font-medium text-[#1E3A8A]">
+                    <span className="inline-flex items-center gap-1 rounded border border-[#93C5FD] bg-[#EFF6FF] px-2 py-0.5 font-mono text-xs font-medium text-[#1E3A8A]">
                       <UserCheck className="h-3 w-3" aria-hidden="true" />
                       User-added
                     </span>
@@ -170,7 +186,7 @@ export function BriefEditor({
                       setConfirmingDomain(null);
                       onRestoreOriginalDomain(meta.key);
                     }}
-                    className="inline-flex items-center gap-1 rounded border border-[#D0D7DE] bg-[#F8F9FA] px-2 py-0.5 text-[11px] font-medium text-[#4B5563] hover:text-[#111827]"
+                    className="inline-flex min-h-[28px] items-center gap-1 rounded border border-[#D0D7DE] bg-[#F8F9FA] px-2.5 py-1 text-xs font-medium text-[#4B5563] hover:border-[#6B7280] hover:text-[#111827]"
                   >
                     <RotateCcw className="h-3 w-3" aria-hidden="true" />
                     Restore original
@@ -219,14 +235,14 @@ export function BriefEditor({
                             setConfirmingDomain(null);
                             onPromoteDomainToUserAdded(meta.key);
                           }}
-                          className="rounded bg-[#1D4ED8] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#1E40AF]"
+                          className="min-h-[28px] rounded bg-[#1D4ED8] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#1E40AF]"
                         >
                           Mark User-added
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmingDomain(null)}
-                          className="rounded border border-[#D0D7DE] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] hover:bg-[#F1F3F5]"
+                          className="min-h-[28px] rounded border border-[#D0D7DE] bg-white px-2.5 py-1 text-xs font-medium text-[#111827] hover:border-[#6B7280] hover:bg-[#F1F3F5]"
                         >
                           Cancel
                         </button>
@@ -237,7 +253,7 @@ export function BriefEditor({
                       <button
                         type="button"
                         onClick={() => setConfirmingDomain(meta.key)}
-                        className="rounded border border-[#D0D7DE] bg-[#F8F9FA] px-2.5 py-1 text-[11px] font-medium text-[#111827] hover:bg-[#F1F3F5]"
+                        className="min-h-[28px] rounded border border-[#D0D7DE] bg-[#F8F9FA] px-2.5 py-1 text-xs font-medium text-[#111827] hover:border-[#6B7280] hover:bg-[#F1F3F5]"
                       >
                         Mark as confirmed by you
                       </button>
@@ -259,7 +275,7 @@ export function BriefEditor({
                       2,
                       Math.min(5, entry.value.split("\n").length),
                     )}
-                    className="w-full resize-y rounded border border-[#D0D7DE] bg-white px-3 py-2 text-sm leading-relaxed text-[#111827] focus:border-[#1D4ED8] focus:outline-none focus:ring-1 focus:ring-[#1D4ED8]"
+                    className="w-full resize-y rounded border border-[#6B7280] bg-white px-3 py-2 text-sm leading-[22px] text-[#111827] focus:border-[#1D4ED8] focus:outline-none"
                   />
                 </>
               )}
@@ -273,7 +289,7 @@ export function BriefEditor({
                       onClick={() =>
                         onSelectEvidenceByStart(ev.start, ev.end)
                       }
-                      className="inline-flex items-center gap-1 rounded border border-[#D0D7DE] bg-[#F8F9FA] px-2 py-0.5 font-mono text-[11px] text-[#4B5563] hover:border-[#6B7280] hover:text-[#111827]"
+                      className="inline-flex min-h-[28px] items-center gap-1 rounded border border-[#D0D7DE] bg-[#F8F9FA] px-2 py-0.5 font-mono text-xs text-[#4B5563] hover:border-[#6B7280] hover:text-[#111827]"
                     >
                       <MapPin className="h-3 w-3 text-[#1D4ED8]" aria-hidden="true" />
                       <span className="max-w-[260px] truncate">
@@ -329,7 +345,7 @@ export function BriefEditor({
                     checked={item.done}
                     onChange={() => onToggleDeliverable(item.id)}
                     aria-label={`Mark ${item.title} done`}
-                    className="h-4 w-4 shrink-0 rounded border-[#8C959F] accent-[#1D4ED8]"
+                    className="h-4 w-4 shrink-0 rounded border-[#6B7280] accent-[#1D4ED8]"
                   />
                   <input
                     type="text"
@@ -348,14 +364,14 @@ export function BriefEditor({
                     type="button"
                     onClick={() => onDeleteDeliverable(item.id)}
                     aria-label={`Remove ${item.title}`}
-                    className="rounded p-1 text-[#4B5563] hover:bg-[#FEE2E2] hover:text-[#7F1D1D]"
+                    className="inline-flex min-h-[28px] min-w-[28px] items-center justify-center rounded p-1 text-[#4B5563] hover:bg-[#FEE2E2] hover:text-[#7F1D1D]"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
 
                 {item.manual ? (
-                  <span className="pl-6 font-mono text-[11px] text-[#4B5563]">
+                  <span className="pl-6 font-mono text-xs text-[#4B5563]">
                     Added manually during brief review
                   </span>
                 ) : (
@@ -364,7 +380,7 @@ export function BriefEditor({
                     onClick={() =>
                       onSelectEvidenceByStart(item.start, item.end)
                     }
-                    className="ml-6 inline-flex w-fit items-center gap-1 font-mono text-[11px] text-[#1D4ED8] hover:underline"
+                    className="ml-6 inline-flex min-h-[24px] w-fit items-center gap-1 font-mono text-xs text-[#1D4ED8] hover:underline"
                   >
                     <MapPin className="h-3 w-3" aria-hidden="true" />
                     &ldquo;{item.source_quote}&rdquo; [{item.source_id ?? "A"}:
@@ -377,17 +393,21 @@ export function BriefEditor({
         )}
 
         <form onSubmit={handleAddSubmit} className="flex gap-2">
+          <label htmlFor="new-deliverable-input" className="sr-only">
+            Add confirmed deliverable
+          </label>
           <input
+            id="new-deliverable-input"
             type="text"
             value={newDeliverableTitle}
             onChange={(e) => setNewDeliverableTitle(e.target.value)}
             placeholder="Add confirmed deliverable (e.g., Responsive Home + Pricing pages)..."
-            className="w-full rounded border border-[#D0D7DE] bg-white px-3 py-1.5 text-sm text-[#111827] placeholder:text-[#4B5563]/70 focus:border-[#1D4ED8] focus:outline-none focus:ring-1 focus:ring-[#1D4ED8]"
+            className="w-full rounded border border-[#6B7280] bg-white px-3 py-1.5 text-sm text-[#111827] placeholder:text-[#4B5563] focus:border-[#1D4ED8] focus:outline-none"
           />
           <button
             type="submit"
             disabled={!newDeliverableTitle.trim()}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded border border-[#D0D7DE] bg-white px-3 py-1.5 text-xs font-medium text-[#111827] hover:bg-[#F1F3F5] disabled:opacity-50"
+            className="inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded border border-[#D0D7DE] bg-white px-3 py-1.5 text-xs font-medium text-[#111827] hover:border-[#6B7280] hover:bg-[#F1F3F5] disabled:bg-[#E5E7EB] disabled:text-[#6B7280]"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             Add Row
