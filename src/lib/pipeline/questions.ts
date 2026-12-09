@@ -3,6 +3,12 @@ import Groq from "groq-sdk";
 import { z } from "zod";
 import { DECISION_MAP, type DecisionId } from "./catalog.ts";
 import {
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_GROQ_MODEL,
+  normalizeEnvValue,
+  resolveModelName,
+} from "./llm-client.ts";
+import {
   BRIEF_DOMAINS,
   type BriefDomainKey,
   type Claim,
@@ -858,12 +864,15 @@ export async function polishQuestionsTone(
     if (options.polishCall) {
       rawJson = await options.polishCall(userPayload);
     } else {
-      const geminiKey = (process.env.GEMINI_API_KEY ?? "").trim();
-      const groqKey = (process.env.GROQ_API_KEY ?? "").trim();
+      const geminiKey = normalizeEnvValue(process.env.GEMINI_API_KEY);
+      const groqKey = normalizeEnvValue(process.env.GROQ_API_KEY);
       if (geminiKey) {
         const ai = new GoogleGenAI({ apiKey: geminiKey });
         const resp = await ai.models.generateContent({
-          model: process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite",
+          model: resolveModelName(
+            process.env.GEMINI_MODEL,
+            DEFAULT_GEMINI_MODEL,
+          ),
           contents: userPayload,
           config: {
             systemInstruction: QUESTION_POLISH_SYSTEM_PROMPT,
@@ -874,7 +883,10 @@ export async function polishQuestionsTone(
         });
         rawJson = resp.text ?? null;
       } else if (groqKey) {
-        const groqModel = process.env.GROQ_MODEL ?? "openai/gpt-oss-120b";
+        const groqModel = resolveModelName(
+          process.env.GROQ_MODEL,
+          DEFAULT_GROQ_MODEL,
+        );
         const groq = new Groq({ apiKey: groqKey });
         const completion = await groq.chat.completions.create(
           {

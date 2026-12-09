@@ -34,7 +34,7 @@
 
 ### Phase C: Optional Auth & Validation
 - [x] Supabase Auth (guest default, RLS history)
-- [x] Unit tests (39/39 passing via `npm test`)
+- [x] Unit tests (40/40 passing via `npm test`)
 - [ ] Deploy to Vercel Hobby (Free)
 - [ ] User feedback sessions (0/8 done)
 
@@ -65,6 +65,7 @@
 | — | — | — | — | — |
 
 ## Changelog
+- 2026-12-09: Fixed env model/key quote & whitespace sanitization (`normalizeEnvValue`, `resolveModelName`) across `llm-client.ts`, `questions.ts`, and `health.ts` so accidental quotes or blank `GEMINI_MODEL`/`GROQ_MODEL` strings fall back cleanly instead of throwing `400 unexpected model name format` / `404 model_not_found`; added Test 38 (`40/40` passing).
 - 2026-12-08: Completed simple-first UI (`docs/07_UX_SIMPLIFICATION_AND_THEMING.md` §2, §4, §7): renamed jargon labels to plain language (`Review`, `Brief`, `Questions`, `Ask first`, `Ask later`, `Change status`, `Why?`, zero `P1`/`P2`/`RLS`/`LLM`/`ISO` UI text), added `SummaryCard` (`Verdict`, 8-area counts, `Scope risks not mentioned`, `Copy questions for client`, `Copy brief`), moved count badge to `Questions` tab only, refactored `Review` (`AuditPanel`) to an attention-sorted 8-area accordion + `Detailed` toggle + status filter/one-line help + dismissible first-time help banner, added `"Ask about this"` links on `To be confirmed` rows in `BriefEditor`, refactored `QuestionsPanel` to pre-checked `Ask first` and collapsed/unchecked `Ask later` compact cards with `"Why?"` disclosure + `"…"` overflow menu + sticky mobile `Copy message` + collapsible `Preview of message` with friendly intro, enforced sentence-case sans labels (`font-mono` strictly for quotes); zero `src/lib/pipeline/` changes; 39/39 tests passing.
 - 2026-12-08: Implemented Light/Dark/System theme system (`docs/07_UX_SIMPLIFICATION_AND_THEMING.md` §5): CSS variables + `@theme inline` mappings in `src/app/globals.css`, flash-free head script & `suppressHydrationWarning` in `src/app/layout.tsx` (`src/lib/theme.ts`), `ThemeToggle` (`Light | Dark | System` persisted via `briefready-theme` + live OS `matchMedia`), replaced all hard-coded component hex values with semantic tokens, verified WCAG AA contrast pairs in `docs/a11y-audit.md`, and tuned Groq `openai/gpt-oss-*` (`reasoning_effort: "low"`, `max_completion_tokens: 4096`) cutting sample latency to ~3.5s; 38/38 tests passing.
 - 2026-12-08: Completed §1–§3 question-logic and `deferred` smell fixes (`smell-scanner.ts`, `schema.ts`, `span-verifier.ts`, `llm-client.ts`, `questions.ts`): enforced `conflict > decision-specific > smell > generic` template priority, added `deferred` and `relative_date` smell categories with §3 open/delegated reasons, fixed `"pages TBD"` -> page count and `"ASAP"` -> date templates, kept content split (`C1` Ask first, `C2` & `C3` languages Ask later), bundled `"Before we start"` scope-risk question (when `T2`/`R3`/`R4` unsettled), enforced Ask first `<= 5 (+ bundled)`, Ask later `<= 7`, `<= 25` words per regular question, and typographic `“ ”` quotes, and added deterministic `getReadinessVerdict` (0 / 1–2 / 3+ open P1); 36/36 tests passing (no UI changes).

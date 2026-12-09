@@ -62,10 +62,24 @@ export interface LlmExtractionOutcome {
   warnings: string[];
 }
 
-const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
-const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+export const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
 const DEFAULT_TIMEOUT_MS = 20_000;
 const DEFAULT_RETRY_DELAY_MS = 500;
+
+export function normalizeEnvValue(raw: string | undefined): string {
+  return (raw ?? "")
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .trim();
+}
+
+export function resolveModelName(
+  raw: string | undefined,
+  fallback: string,
+): string {
+  return normalizeEnvValue(raw) || fallback;
+}
 
 const DEFAULT_DOMAIN_QUESTIONS: Record<
   BriefDomainKey,
@@ -566,7 +580,8 @@ function isNonRetryableError(err: unknown): boolean {
     message.includes("invalid api key") ||
     message.includes("model_not_found") ||
     message.includes("no longer available") ||
-    message.includes("does not exist")
+    message.includes("does not exist") ||
+    message.includes("unexpected model name format")
   );
 }
 
@@ -648,14 +663,20 @@ export async function extractBriefSignals(
       ? null
       : (options.circuitBreaker ?? defaultCircuitBreaker);
 
-  const geminiKey = (
-    options.geminiApiKey ?? process.env.GEMINI_API_KEY ?? ""
-  ).trim();
-  const groqKey = (options.groqApiKey ?? process.env.GROQ_API_KEY ?? "").trim();
-  const geminiModel =
-    options.geminiModel ?? process.env.GEMINI_MODEL ?? DEFAULT_GEMINI_MODEL;
-  const groqModel =
-    options.groqModel ?? process.env.GROQ_MODEL ?? DEFAULT_GROQ_MODEL;
+  const geminiKey = normalizeEnvValue(
+    options.geminiApiKey ?? process.env.GEMINI_API_KEY,
+  );
+  const groqKey = normalizeEnvValue(
+    options.groqApiKey ?? process.env.GROQ_API_KEY,
+  );
+  const geminiModel = resolveModelName(
+    options.geminiModel ?? process.env.GEMINI_MODEL,
+    DEFAULT_GEMINI_MODEL,
+  );
+  const groqModel = resolveModelName(
+    options.groqModel ?? process.env.GROQ_MODEL,
+    DEFAULT_GROQ_MODEL,
+  );
 
   const userPrompt = buildUserPrompt(params.wrappedPrompt, params.smells);
   const warnings: string[] = [];

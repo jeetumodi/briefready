@@ -15,9 +15,13 @@ import {
   sanitizeClientRequest,
 } from "../src/lib/pipeline/hygiene.ts";
 import {
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_GROQ_MODEL,
   buildFallbackQuestions,
   extractBriefSignals,
+  normalizeEnvValue,
   normalizeLlmExtraction,
+  resolveModelName,
 } from "../src/lib/pipeline/llm-client.ts";
 import {
   BUNDLED_SCOPE_RISK_QUESTION,
@@ -2864,4 +2868,62 @@ test("37. §2/§4 Simple-first UI helpers, pre-checked Ask first / unchecked Ask
   assert.ok(questionsSrc.includes("Why?"));
   assert.ok(questionsSrc.includes("Preview of message"));
   assert.ok(questionsSrc.includes("Move to Ask later"));
+});
+
+test("38. Env model & key normalization strips accidental quotes/whitespace and falls back on blank strings", async () => {
+  assert.equal(normalizeEnvValue('  "gemini-3.5-flash-lite"  '), "gemini-3.5-flash-lite");
+  assert.equal(normalizeEnvValue("''"), "");
+  assert.equal(
+    resolveModelName('""openai/gpt-oss-120b""', DEFAULT_GROQ_MODEL),
+    "openai/gpt-oss-120b",
+  );
+  assert.equal(resolveModelName('   "   "   ', DEFAULT_GEMINI_MODEL), DEFAULT_GEMINI_MODEL);
+
+  let seenGeminiModel = "";
+  let seenGroqModel = "";
+
+  const geminiRes = await extractBriefSignals(
+    {
+      wrappedPrompt: "<client_request>\nNeed a 5-page site.\n</client_request>",
+      displayText: "Need a 5-page site.",
+      smells: [],
+    },
+    {
+      geminiApiKey: ' "test-key" ',
+      geminiModel: ' ""gemini-3.5-flash-lite"" ',
+      circuitBreaker: false,
+      retryDelayMs: 0,
+      geminiClient: {
+        async generateJson({ model }) {
+          seenGeminiModel = model;
+          return JSON.stringify({ decisions: [], extra_items: [] });
+        },
+      },
+    },
+  );
+  assert.equal(seenGeminiModel, "gemini-3.5-flash-lite");
+  assert.equal(geminiRes.model, "gemini-3.5-flash-lite");
+
+  const groqRes = await extractBriefSignals(
+    {
+      wrappedPrompt: "<client_request>\nNeed a 5-page site.\n</client_request>",
+      displayText: "Need a 5-page site.",
+      smells: [],
+    },
+    {
+      geminiApiKey: "",
+      groqApiKey: ' "test-groq-key" ',
+      groqModel: '"openai/gpt-oss-120b"',
+      circuitBreaker: false,
+      retryDelayMs: 0,
+      groqClient: {
+        async generateJson({ model }) {
+          seenGroqModel = model;
+          return JSON.stringify({ decisions: [], extra_items: [] });
+        },
+      },
+    },
+  );
+  assert.equal(seenGroqModel, "openai/gpt-oss-120b");
+  assert.equal(groqRes.model, "openai/gpt-oss-120b");
 });
