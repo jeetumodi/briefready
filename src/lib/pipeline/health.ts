@@ -39,8 +39,12 @@ export function buildHealthStatus(options?: {
   const env = options?.env ?? process.env;
   const breaker = options?.circuitBreaker ?? defaultCircuitBreaker;
 
-  const geminiConfigured = Boolean((env.GEMINI_API_KEY ?? "").trim());
-  const groqConfigured = Boolean((env.GROQ_API_KEY ?? "").trim());
+  const geminiConfigured = Boolean(
+    (env.GEMINI_API_KEY ?? "").trim().replace(/^["']+|["']+$/g, "").trim(),
+  );
+  const groqConfigured = Boolean(
+    (env.GROQ_API_KEY ?? "").trim().replace(/^["']+|["']+$/g, "").trim(),
+  );
 
   const geminiBreaker = breaker.getStatus("gemini");
   const groqBreaker = breaker.getStatus("groq");

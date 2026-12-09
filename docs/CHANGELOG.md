@@ -3,6 +3,10 @@
 All notable changes to BriefReady are documented here for Round 2 and Round 3 judging verification.
 
 ## [Unreleased]
+### Fixed — 2026-12-09 (Env Model & Key Quote Normalization)
+- Added `normalizeEnvValue`, `resolveModelName`, `DEFAULT_GEMINI_MODEL`, and `DEFAULT_GROQ_MODEL` in `src/lib/pipeline/llm-client.ts` (reused in `src/lib/pipeline/questions.ts`, with matching key normalization in `src/lib/pipeline/health.ts`) so accidental wrapping quotes, whitespace, or blank `GEMINI_MODEL` / `GROQ_MODEL` env values normalize cleanly instead of producing `400 unexpected model name format` or `404 model_not_found`.
+- Marked `"unexpected model name format"` as non-retryable in `isNonRetryableError` (`llm-client.ts`) and added Test 38 in `tests/verifier.test.ts` (`40/40` passing).
+
 ### Changed — 2026-12-08 (Simple-First UX Simplification §2, §4 & §7 — Zero Pipeline Changes)
 - Updated `src/lib/workspace-helpers.ts` with plain-language §2/§4 helpers (`BRIEF_HEADER_DISCLAIMER`, `FRIENDLY_QUESTIONS_INTRO`, `computeSummaryCardData`, updated `computeReadinessSummary`, `formatTrustStripSummary`, `getModeBannerInfo`, `formatQuestionsForCopy`, and `getDefaultExcludedQuestionIds` keeping `Ask first` checked and `Ask later` unchecked by default).
 - Added `src/components/workspace/SummaryCard.tsx` showing the readiness verdict (`Ready to start` / `Almost ready` / `Not ready yet — ask these first`), 8-area status counts (`Confirmed`, `Unclear`, `Missing`), unmentioned scope risks (`Hosting`, `Revisions`, `Text/copy`, `Post-launch updates`), and `Copy questions for client` + `Copy brief` actions.
