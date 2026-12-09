@@ -5,25 +5,74 @@ Turn one unstructured client message into an evidence-grounded, editable project
 - **Repository:** [github.com/jeetumodi/briefready](https://github.com/jeetumodi/briefready)
 - **Team:** Loosers (Builder: Jeetu Kumar)
 - **Mode:** Guest Mode works out of the box with zero login or database writes; optional Supabase Auth + Postgres history with Row-Level Security.
-- **Live Demo:** Pending Vercel deployment *(see [Known Issues & Open Work](#known-issues--accepted-limitations))*
+- **Live Demo:** Pending Vercel deployment *(see [Known Issues & Accepted Limitations](#known-issues--accepted-limitations))*
+
+---
+
+## Contents
+
+- [Why BriefReady Exists](#why-briefready-exists)
+- [Product Walkthrough & Screenshots](#product-walkthrough--screenshots)
+- [Architecture & 3-Layer Verification Pipeline](#architecture--3-layer-verification-pipeline)
+- [Status of Named Improvements](#status-of-named-improvements)
+- [Key Architectural Decisions](#key-architectural-decisions)
+- [Known Issues & Accepted Limitations](#known-issues--accepted-limitations)
+- [Tech Stack & Project Layout](#tech-stack--project-layout)
+- [Run Locally](#run-locally)
+- [Environment Variables](#environment-variables)
+- [Documentation Index](#documentation-index)
 
 ---
 
 ## Why BriefReady Exists
 
-Freelancers and small product teams regularly receive requests like *"Build a modern website quickly"*. Page count, features, copy ownership, hosting, deadlines, budget, and acceptance criteria are left unstated. When tools silently guess missing specs, teams end up with scope creep and mismatched expectations.
+Freelancers and small product teams regularly receive requests like *"Build a modern website quickly"*. Page count, features, copy ownership, hosting, deadlines, budget, and acceptance criteria are left unstated. When AI tools silently invent missing details, teams start with hidden scope creep and mismatched expectations.
 
 BriefReady enforces a strict **Verify-Before-Write** boundary:
 
-1. **AI proposes quotes; code verifies every word.** Every LLM-extracted claim is matched back to your pasted text (`exact -> normalized exact -> >= 0.92 token-window fuzzy with number/date/currency guard`).
-2. **Unverified claims are discarded, never assumed.** Any quote that cannot be matched—or whose numbers, dates, or currencies differ—is rejected, counted transparently, and kept as **`To be confirmed`**.
-3. **Deterministic assembly and plain-language review.** Brief sections, the 5-second Summary tab, and prioritized client questions are assembled by TypeScript templates from verified items alone, never free-form LLM prose.
+1. **AI proposes quotes; code verifies every word.** Every extracted claim is matched back to the pasted client message (`exact -> normalized exact -> >= 0.92 token-window fuzzy with number/date/currency guard`).
+2. **Unverified claims are discarded, never assumed.** Any suggestion whose quote cannot be found verbatim—or whose numbers, dates, or currencies differ—is rejected, counted transparently, and locked to **`To be confirmed`**.
+3. **Deterministic assembly and plain-language review.** Brief fields, checklists, the 5-second Summary tab, and client follow-up questions are assembled by TypeScript templates from verified items alone, never free-form LLM prose.
 
 ---
 
-## Architecture & Pipeline
+## Product Walkthrough & Screenshots
 
-Every `POST /api/analyze` call executes in deterministic sequence across [`src/app/api/analyze/route.ts`](./src/app/api/analyze/route.ts) and [`src/lib/pipeline/`](./src/lib/pipeline):
+Every screenshot below was captured live against [`http://localhost:3000`](http://localhost:3000) using built-in synthetic samples (`Half-Specified App Email` and `Vague Website DM`):
+
+### 1. Paste Request & Onboarding Overview · 5-Second Summary (Light Mode)
+
+| 1. Start Workspace & Privacy Guard | 2. Summary Tab (Default View After Analyze) |
+|---|---|
+| ![BriefReady initial workspace with privacy notice, 3 sample buttons, character counter, and Confirmed/Unclear/Missing explanation cards](./docs/screenshots/01-start-workspace.png) | ![BriefReady Summary tab in Light mode with dual-coded highlights, slim Verdict bar, 3-column At-a-glance area cards, Scope risks, and Ask these first](./docs/screenshots/02-summary-light.png) |
+| Guest Mode works immediately with a dismissible free-tier privacy warning, built-in samples, and clear definitions before running analysis. | Live Gemini (`gemini-3.5-flash-lite`) run: solid green vs dashed amber underlines map back to verified spans; `Verdict` + 8-area counts + `Scope risks` answer *"Can I start?"* in seconds. |
+
+### 2. Evidence Review (Simple 8-Area Accordion & Detailed Verification Inspector)
+
+| 3. Review Tab — 8-Area Accordion (`Simple`) | 4. Review Tab — Flat List (`Detailed`) & Verification Help |
+|---|---|
+| ![BriefReady Review tab showing attention-sorted 8-area accordion with Features & Scope expanded and Change status buttons](./docs/screenshots/03-review-accordion.png) | ![BriefReady Detailed Review list and expanded How quotes are checked explainer showing exact match counts and flagged vague phrases](./docs/screenshots/04-review-detailed-trust.png) |
+| Sorts attention-needed areas (`Unclear`, `Missing`) ahead of `Confirmed`, shows inline quotes and reasons, and supports reviewer reclassification (`Change status`). | Expanding **`How quotes are checked`** explains exact/formatted/near matches; **`Detailed`** reveals all 23 catalog findings alongside flagged vague terms (`"seamless"`, `"intuitive"`, `"if possible"`). |
+
+### 3. Confirmed-Only Project Brief · Friendly Client Follow-Up Questions
+
+| 5. Brief Tab & Interactive Deliverables Checklist | 6. Questions Tab & Email Preview |
+|---|---|
+| ![BriefReady Brief tab with verified Confirmed fields, locked To be confirmed lines with Ask about this links, and Deliverables checklist](./docs/screenshots/05-brief-editor.png) | ![BriefReady Questions tab showing Ask first pre-checked cards, collapsed Ask later section, and friendly email message preview](./docs/screenshots/06-questions-preview.png) |
+| Only verified quotes prefill editable brief fields; unstated/unclear domains stay `To be confirmed` with **`Ask about this`** jump links and `(TBC)` checklist items. | Default **`Ask first`** keeps messages short (`<= 5 + 1 bundled scope-risk question`), hides **`Ask later`** (`<= 7`) collapsed & unchecked, and formats ready-to-send **`Email` / `Chat` / `MD`** replies. |
+
+### 4. Dark Theme, Automatic Backup AI Failover & Mobile (`375px`) Layout
+
+| 7. Dark Mode + Live Groq Failover (Gemini `503` Recovery) | 8. Responsive Mobile Layout (`375 × 812`) |
+|---|---|
+| ![BriefReady Summary tab in Dark mode showing automatic failover to Groq backup model after a Gemini 503 unavailable error](./docs/screenshots/07-summary-dark-failover.png) | ![BriefReady responsive mobile layout at 375px width with stacked navigation tabs, slim Verdict bar, and zero overflow](./docs/screenshots/08-mobile-responsive.png) |
+| Live demonstration of resilience: when Gemini returned `503 UNAVAILABLE`, BriefReady switched to Groq (`openai/gpt-oss-120b`) and still verified every displayed quote. | Uses CSS-variable Light/Dark/System tokens (`>= 4.5:1` AA contrast), 5 mobile workspace tabs, sticky copy controls, and clean wrapping down to `320px–375px`. |
+
+---
+
+## Architecture & 3-Layer Verification Pipeline
+
+Every `POST /api/analyze` call executes in strict sequence across [`src/app/api/analyze/route.ts`](./src/app/api/analyze/route.ts) and [`src/lib/pipeline/`](./src/lib/pipeline):
 
 ```mermaid
 flowchart LR
@@ -40,33 +89,12 @@ flowchart LR
 
 | Stage | Module | Responsibility |
 |---|---|---|
-| **1. Input Hygiene** | [`hygiene.ts`](./src/lib/pipeline/hygiene.ts) | Normalizes line endings, enforces character cap (`DEFAULT_MAX_INPUT_CHARS = 10,000`), strips invisible Unicode tags (`U+E0000–U+E007F`), escapes & wraps text inside `<client_request>` boundaries. |
+| **1. Input Hygiene** | [`hygiene.ts`](./src/lib/pipeline/hygiene.ts) | Normalizes line endings, enforces character cap (`DEFAULT_MAX_INPUT_CHARS = 10,000`), strips invisible Unicode tags (`U+E0000–U+E007F`), escapes & wraps text inside `<client_request>` delimiters. |
 | **2. Rate Limiting** | [`rate-limit.ts`](./src/lib/pipeline/rate-limit.ts) | Hashes client IPs with SHA-256 (`RATE_LIMIT_HASH_SALT`) before storage. Uses Upstash Redis REST sliding window when configured; fails open with a one-time warning to `InMemoryRateLimiter`. |
 | **3. Ambiguity Scan** | [`smell-scanner.ts`](./src/lib/pipeline/smell-scanner.ts) | Deterministic regex scan for vague adjectives/adverbs, comparatives, loopholes/hedges, totality terms, relative dates (`ASAP`, `next Friday`), and `deferred` delegations (`TBD`, `you decide`, `up to you`). Rules can only downgrade `Confirmed -> Unclear`. |
-| **4. Structured Extraction & Failover** | [`llm-client.ts`](./src/lib/pipeline/llm-client.ts), [`circuit-breaker.ts`](./src/lib/pipeline/circuit-breaker.ts), [`catalog.ts`](./src/lib/pipeline/catalog.ts) | Prompts against the 23-decision catalog (`temperature: 0`, 1 JSON repair attempt, 1 transient retry, 60s circuit breaker after 3 failures): Gemini (`gemini-3.5-flash-lite`) -> Groq (`openai/gpt-oss-120b`) -> `deterministic-iso29148-v1` offline fallback. |
+| **4. Structured Extraction & Failover** | [`llm-client.ts`](./src/lib/pipeline/llm-client.ts), [`circuit-breaker.ts`](./src/lib/pipeline/circuit-breaker.ts), [`catalog.ts`](./src/lib/pipeline/catalog.ts) | Prompts against the 23-decision catalog (`temperature: 0`, 1 JSON repair attempt, 1 transient retry, 60s circuit breaker after 3 failures): Gemini (`gemini-3.5-flash-lite`) -> Groq (`openai/gpt-oss-120b`) -> `deterministic-iso29148-v1` offline fallback. Also normalizes accidental quotes/whitespace in env model values (`resolveModelName`). |
 | **5. Span Verifier & Assembler** | [`span-verifier.ts`](./src/lib/pipeline/span-verifier.ts) | Maps normalized matches back to raw UTF-16 character offsets (safe with emojis/zero-width chars), enforces `>= 0.92` fuzzy similarity + critical number/date/currency match, logs discarded suggestions, detects conflicts, and computes `missing_decisions` deterministically from [`catalog.ts`](./src/lib/pipeline/catalog.ts). |
 | **6. Questions & Summary** | [`questions.ts`](./src/lib/pipeline/questions.ts), [`summary.ts`](./src/lib/pipeline/summary.ts) | Deterministic question templates (`conflict > decision > smell > generic`), `Ask first <= 5 (+ 1 bundled scope-risk question)`, `Ask later <= 7`, `<= 25` words per regular question, `getReadinessVerdict`, plus pure `buildSummary`, `summaryToText`, and `summaryToMarkdown`. |
-
----
-
-## Workspace Features
-
-The workspace splits the **Original client message** (left pane) from 4 focused views (right pane), topped by a **Trust strip** and a slim one-line **Verdict bar** with one-click **`Copy questions`**:
-
-- **Summary (Default First Tab — [`SummaryPanel.tsx`](./src/components/workspace/SummaryPanel.tsx)):**
-  - **Verdict (`role="status"`):** `"Ready to start"`, `"Almost ready"`, `"Not ready yet"`, or short-text guidance (`"There isn't enough text to review yet..."`), plus inline conflict alerts and offline-mode notice.
-  - **What the client asked for:** Confirmed primary deliverable (`D1`) and up to 3 supporting verified quotes (`D2`, `F1`, `L1`, or other confirmed spans).
-  - **At a glance:** 3-column grid showing counts of the **8 canonical project areas** by worst status (`Confirmed`, `Unclear`, `Missing`), `"(changed by you)"` badges for user edits, `+N more` filter links, and keyboard-focused **`See all in Review →`**.
-  - **Scope risks — not mentioned:** Surfaces unsettled `Hosting` (`T2`), `Revisions` (`R3`), `Support after launch` (`R4`), and `Text/copy` (`C1`).
-  - **Ask these first:** Top 3 pre-checked urgent questions + **`Go to all questions`** focus link + copy actions (`Copy summary`, `Copy summary Markdown`, `Copy brief` with `aria-live="polite"` feedback).
-- **Review ([`AuditPanel.tsx`](./src/components/workspace/AuditPanel.tsx)):**
-  - Default **Simple** 8-area accordion sorted attention-first (`Unclear -> Missing -> Confirmed`) alongside a **Detailed** flat-list toggle, filter chips with one-line status explanations, clickable quotes highlighting exact spans in the source message, and **`Change status`** controls.
-- **Brief ([`BriefEditor.tsx`](./src/components/workspace/BriefEditor.tsx)):**
-  - Editable 8-domain brief where unresolved items stay locked to `To be confirmed`, **`Ask about this`** links on unresolved rows jump directly to the relevant follow-up question, explicit **`User-added`** promotion + **`Restore original`**, Deliverables checklist (`(TBC)` prefixes on unclear items), and Markdown / Plain-text export.
-- **Questions ([`QuestionsPanel.tsx`](./src/components/workspace/QuestionsPanel.tsx)):**
-  - Pre-checked **Ask first** items above a collapsed, unchecked **Ask later** drawer, compact editable cards with collapsed **`Why?`** rationale disclosures and **`…`** overflow menu (`Move to Ask later` / `Move to Ask first`, `Remove`), segmented **Email / Chat / MD** copy formats, collapsible **Preview of message**, and a friendly intro greeting.
-- **Accessible Flat Design & Light/Dark Theme ([`a11y-audit.md`](./docs/a11y-audit.md), [`ThemeToggle.tsx`](./src/components/workspace/ThemeToggle.tsx)):**
-  - Zero gradients, shadows, or backdrop blur; `Light | Dark | System` CSS-variable theming with flash-free `<head>` init (`THEME_INIT_SCRIPT`), dual-coded status badges (Lucide icon + text label) and underlines (`solid` vs `dashed`), and `>= 4.5:1` text / `>= 3.0:1` UI contrast verified in [`tests/verifier.test.ts`](./tests/verifier.test.ts).
 
 ---
 
@@ -78,7 +106,7 @@ Tracked in [`docs/PROGRESS.md`](./docs/PROGRESS.md) and [`docs/00_PLAN_AND_GAPS.
 |---|---|
 | **I1 — Verify-Before-Write** | Core complete: exact/normalized/fuzzy (`>= 0.92` + critical token check) quote verifier, discarded-claim tracking, Trust strip, Mode banner, pure Summary & Brief templates. *Pending: 20-request golden benchmark measurement (`T8`).* |
 | **I2 — Ambiguity & Conflict Engine** | Core rules active: vague terms, hedges, totality, relative dates (`ASAP`), `deferred` lexicon (`TBD`, `you decide`), and `conflict_quotes` verification (`T3` / deeper rule expansion planned). |
-| **I3 — Client-Reply Loop** | `SummaryModel.sinceReply` and `Since last time` UI block implemented; multi-source A/B verification tested in `span-verifier.ts`. *Pending: Source-B reply paste flow and interactive change log (`T7`).* |
+| **I3 — Client-Reply Loop** | `SummaryModel.sinceReply` and `Since last time` UI block implemented; multi-source A/B verification tested in [`span-verifier.ts`](./src/lib/pipeline/span-verifier.ts). *Pending: Source-B reply paste flow and interactive change log (`T7`).* |
 
 ---
 
@@ -88,8 +116,8 @@ Summarized from [`docs/DECISIONS.md`](./docs/DECISIONS.md):
 
 - **LLMs propose; code verifies (`D-001`, `D-002`, `D-003`):** AI never authors free-form brief or summary prose; unresolved items from the 23-decision catalog stay `Missing` / `To be confirmed`.
 - **Monotonic safety (`D-004`):** Deterministic ambiguity rules and `deferred` detectors can only downgrade `Confirmed -> Unclear`, never upgrade ungrounded text.
-- **Free-tier resilience (`D-005`, `D-009`, `D-010`, `D-011`):** Gemini -> Groq -> Offline fallback with `temperature: 0`, circuit breaker, Guest Mode first, metadata-only server logs, optional Upstash Redis rate limiting, and opt-in Supabase RLS (`supabase/migrations/001_briefs_rls.sql`).
-- **Simple-first UX (`D-012`–`D-018`, `D-020`):** Keep `Confirmed` / `Unclear` / `Missing` with one-line meanings, remove internal UI acronyms (`P1`, `P2`, `RLS`, `LLM`, `ISO`), show a readiness verdict instead of fake percentages, cap default `Ask first` questions at `5` (+ `1` bundled scope-risk question), and reserve monospace strictly for client quotes.
+- **Free-tier resilience (`D-005`, `D-009`, `D-010`, `D-011`):** Gemini -> Groq -> Offline fallback with `temperature: 0`, circuit breaker, Guest Mode first, metadata-only server logs, optional Upstash Redis rate limiting, and opt-in Supabase RLS ([`001_briefs_rls.sql`](./supabase/migrations/001_briefs_rls.sql)).
+- **Simple-first UX (`D-012`–`D-018`, `D-020`):** Keep `Confirmed` / `Unclear` / `Missing` with one-line meanings, remove internal UI acronyms (`P1`, `P2`, `RLS`, `LLM`, `ISO`) in primary flows, show a readiness verdict instead of fake percentages, cap default `Ask first` questions at `5` (+ `1` bundled scope-risk question), and reserve monospace strictly for client quotes.
 
 ---
 
@@ -98,21 +126,60 @@ Summarized from [`docs/DECISIONS.md`](./docs/DECISIONS.md):
 Tracked in [`docs/KNOWN_ISSUES.md`](./docs/KNOWN_ISSUES.md):
 
 ### Resolved in Current Codebase
-- `KI-01`–`KI-10` (question templates for `"pages TBD"` / `"ASAP"`, `deferred` tag, Ask-first caps + collapsed Ask-later, split Content question, typographic quotes `“ ”`, jargon removal, 8-area Review accordion, Light/Dark/System theme, Summary first tab, compact cards, sans labels): implemented and covered in [`tests/verifier.test.ts`](./tests/verifier.test.ts) (Tests 19–20, 31–40).
+- `KI-01`–`KI-10` (question templates for `"pages TBD"` / `"ASAP"`, `deferred` tag, Ask-first caps + collapsed Ask-later, split Content question, typographic quotes `“ ”`, plain-language map, 8-area Review accordion, Light/Dark/System theme, Summary first tab, compact cards, sans labels): implemented and covered in [`tests/verifier.test.ts`](./tests/verifier.test.ts) (Tests 19–20, 31–40).
 - `KI-12`, `KI-16`, `KI-17` (hashed Upstash Redis limiter with in-memory fallback, raw UTF-16 offset preservation with emoji/zero-width chars, `>= 0.92` fuzzy token/number guard, deterministic catalog `Missing` logic): implemented and covered in Tests 8–18, 27–30.
 
 ### Open Work & Verification Pending
-- **Deployment & Build (`KI-11`):** Live Vercel deployment URL is not yet linked. On the current Windows host, `npm run build` (`Next.js 16.5.0` Turbopack) hits a local loopback socket restriction (`connect EACCES 127.0.0.1` in PostCSS worker startup on `globals.css`); `eslint`, `tsc --noEmit`, and all 42 `node --test` unit tests pass.
-- **Validation & Evidence (`KI-13`, `KI-15`, `KI-20`, `KI-21`):** 20-request golden benchmark (`T8`), red-team harness, user feedback sessions (`0/8` logged), external citations for Round-1 industry figures, and live browser screen-reader verification remain open. Contrast pairs in both themes are verified mathematically in [`docs/a11y-audit.md`](./docs/a11y-audit.md) (Test 36).
+- **Deployment & Local Build (`KI-11`):** Live Vercel deployment URL is not yet linked. On this Windows host, `npm run build` (`Next.js 16.5.0` Turbopack) hits a local loopback socket restriction (`connect EACCES 127.0.0.1` in PostCSS worker startup on [`globals.css`](./src/app/globals.css)); `eslint`, `tsc --noEmit`, `npm run dev` (verified live in Chrome), and all 42 `node --test` unit tests pass.
+- **Minor UI Polish Observed in Live Screenshots:** Missing items in `Review` still display catalog codes/text from `missing_decisions` (`"F3: ..."` / `"P2 decision ..."`), backup failover shows the raw provider JSON warning beneath the `Backup mode` banner, and the bundled `"Before we start"` item contains inner `1./2./3.` lines under outer question `3.`.
+- **Validation & Evidence (`KI-13`, `KI-15`, `KI-20`, `KI-21`):** 20-request golden benchmark (`T8`), red-team harness, user feedback sessions (`0/8` logged), external citations for Round-1 background statistics, and a full screen-reader pass remain open. Light/Dark contrast ratios are computed in [`docs/a11y-audit.md`](./docs/a11y-audit.md) (Test 36).
 
 ### Accepted Product Limitations
 - **English-first:** Non-English and code-switched (e.g., Hinglish) requests are untested and may yield incomplete extraction or false confidence (`KI-19`).
 - **Input character cap:** Default `10,000` characters via `MAX_INPUT_CHARS` (`8,000` target noted in `D-023` — configurable via env). Long threads must be split manually; text is never silently truncated.
-- **Free AI tier confidentiality:** Do not paste confidential or personally identifiable client data. A dismissible privacy warning is shown above the source pane, and server logs omit raw text and raw IPs.
-- **Offline mode behavior:** Deterministic fallback matches literal patterns and smells only, resulting in more `Missing` items than Gemini/Groq runs.
+- **Free AI tier confidentiality:** Do not paste confidential or personally identifiable client data. A dismissible privacy warning sits above the source pane, and server logs record metadata only.
+- **Offline mode behavior:** Deterministic fallback matches literal patterns and smells only, resulting in more `Missing` items than live AI runs.
 - **Copy-paste workflow:** No direct email, Slack, Jira, or PDF/DOCX integrations by design.
 - **Guest Mode persistence:** Guests have zero database writes; saving brief history requires signing in with Supabase.
-- **Catalog scope & relative dates:** The 23-decision catalog targets web/app builds, and relative dates (`"ASAP"`, `"next week"`) are flagged `Unclear` with date questions rather than calculated into calendar dates.
+- **Catalog scope & relative dates:** The 23-decision catalog targets web/app builds, and relative dates (`"ASAP"`, `"next week"`) are flagged `Unclear` with date questions rather than resolved into calendar dates.
+
+---
+
+## Tech Stack & Project Layout
+
+- **Framework:** Next.js `16.5.0` (App Router, Cache Components), React `19.3.1`, TypeScript `^5`
+- **Styling & Icons:** Tailwind CSS `4.3.3` + semantic CSS variables ([`globals.css`](./src/app/globals.css)), `lucide-react`
+- **Validation & Schemas:** Zod `^4.6.7`
+- **AI & Storage:** `@google/genai`, `groq-sdk`, `@supabase/ssr` / `@supabase/supabase-js` (optional), Upstash Redis REST API (optional)
+- **Testing:** Node built-in test runner (`node --test tests/*.test.ts`)
+
+```text
+briefready/
+├── src/
+│   ├── app/
+│   │   ├── api/analyze/route.ts      # POST pipeline endpoint + rate limit + metadata logging
+│   │   ├── api/health/route.ts       # Unauthenticated provider & limiter health check
+│   │   ├── api/briefs/               # Optional authenticated CRUD routes for saved briefs
+│   │   ├── layout.tsx & globals.css  # Font setup, flash-free theme script, CSS variables
+│   ├── components/workspace/
+│   │   ├── BriefReadyWorkspace.tsx   # Main split-pane state container & tabs
+│   │   ├── SourcePane.tsx            # Input textarea, samples, privacy notice, dual-coded highlights
+│   │   ├── SummaryPanel.tsx          # First/default 5-second summary tab
+│   │   ├── SummaryCard.tsx           # Slim one-line verdict bar above tabs
+│   │   ├── AuditPanel.tsx            # Review tab (Simple 8-area accordion + Detailed toggle)
+│   │   ├── BriefEditor.tsx           # Confirmed-only 8-area brief + Deliverables checklist
+│   │   ├── QuestionsPanel.tsx        # Ask first / Ask later cards + Email/Chat/MD formatter
+│   │   ├── TrustStrip.tsx            # Verified quote count + "How quotes are checked"
+│   │   └── ThemeToggle.tsx           # Keyboard-accessible Light / Dark / System switch
+│   └── lib/
+│       ├── pipeline/                 # Pure verification engine (hygiene, smells, llm, verifier, questions, summary)
+│       ├── supabase/                 # Opt-in auth/client/schema helpers (guest-safe when unconfigured)
+│       ├── theme.ts                  # Theme storage + inline head init script
+│       └── workspace-helpers.ts      # Highlight spans, audit sync, brief/question export formatters
+├── supabase/migrations/              # Owner-only RLS schema for saved briefs
+├── tests/verifier.test.ts            # 42 deterministic unit & contract tests
+└── docs/                             # Architecture, decisions, known issues, UX specs, screenshots
+```
 
 ---
 
@@ -154,7 +221,7 @@ See [`.env.example`](./.env.example) for template values:
 | `GROQ_MODEL` | Optional | Defaults to `openai/gpt-oss-120b`. |
 | `ENABLE_QUESTION_POLISH` | Optional | Set `"true"` to enable opt-in question phrasing polish (off by default). |
 | `NEXT_PUBLIC_SUPABASE_URL` | Optional | Enables saved brief history when paired with key below. |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Optional | Also reads `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY` (note `.env.example` uses `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`). Apply [`supabase/migrations/001_briefs_rls.sql`](./supabase/migrations/001_briefs_rls.sql) on your Supabase project. |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Optional | Also reads `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY` (note `.env.example` lists `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`). Apply [`001_briefs_rls.sql`](./supabase/migrations/001_briefs_rls.sql) on your Supabase project. |
 | `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | Optional | Enables distributed sliding-window rate limiting; falls back to in-memory limiter if omitted. |
 | `RATE_LIMIT_HASH_SALT` | Optional | Salt for SHA-256 IP hashing. |
 | `MAX_INPUT_CHARS` | Optional | Defaults to `10000`. |
