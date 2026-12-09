@@ -3,8 +3,9 @@
 All notable changes to BriefReady are documented here for Round 2 and Round 3 judging verification.
 
 ## [Unreleased]
-### Changed — 2026-12-09 (Root README Overhaul from Docs & Verified Repo State)
-- Replaced scaffold `README.md` with project documentation synthesized from `docs/DECISIONS.md`, `docs/KNOWN_ISSUES.md`, `docs/README.md`, `docs/PROGRESS.md`, `docs/a11y-audit.md`, and live source inspection (`src/lib/pipeline/`, `src/components/workspace/`, `.env.example`, `package.json`), covering Verify-Before-Write flow, workspace tabs, architectural decisions, resolved vs open known issues, accepted limitations, local run commands, and exact env vars.
+### Changed — 2026-12-09 (Root README Overhaul & 8-View Screenshot Walkthrough)
+- Replaced scaffold `README.md` with full project documentation synthesized from `docs/DECISIONS.md`, `docs/KNOWN_ISSUES.md`, `docs/README.md`, `docs/PROGRESS.md`, `docs/a11y-audit.md`, and live source inspection (`src/lib/pipeline/`, `src/components/workspace/`, `.env.example`, `package.json`), adding a quick navigation index, end-to-end 8-screenshot walkthrough, Mermaid pipeline diagram, architectural decisions, resolved vs open known issues, accepted limitations, tech stack & project structure, and exact env vars.
+- Captured 8 clean browser screenshots across desktop (`1280x900`) and mobile (`375x812`) covering Light & Dark themes (`docs/screenshots/01-start-workspace.png` through `08-mobile-responsive.png`) and embedded them into `README.md`.
 
 ### Added — 2026-12-09 (Summary Section First Tab — `docs/08_SUMMARY_SECTION.md`)
 - Created `src/lib/pipeline/summary.ts` (`buildSummary`, `summaryToText`, `summaryToMarkdown`) as a pure, template-based module producing `SummaryModel` from verified claims and questions (reusing `getReadinessVerdict`, counting worst-status areas out of 8, extracting `D1`/`D2`/`F1`/`L1` quotes, conflict pairs, unsettled `T2`/`R3`/`R4`/`C1` scope risks including `Support after launch`, `offlineNotice`, `sinceReply`, and insufficient/all-clear states).
