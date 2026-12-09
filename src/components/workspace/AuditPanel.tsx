@@ -56,6 +56,8 @@ interface AuditPanelProps {
   editableBrief?: EditableBrief;
   activeHighlightId: string | null;
   focusRequestSeq?: number;
+  requestedFilter?: { filter: FilterOption; seq: number } | null;
+  focusHeadingSeq?: number;
   onSelectHighlight: (highlightId: string) => void;
   onReclassify: (
     itemId: string,
@@ -93,14 +95,18 @@ export function AuditPanel({
   editableBrief,
   activeHighlightId,
   focusRequestSeq = 0,
+  requestedFilter = null,
+  focusHeadingSeq = 0,
   onSelectHighlight,
   onReclassify,
 }: AuditPanelProps) {
+  const externalFilterSeq = requestedFilter?.seq ?? 0;
   const [viewMode, setViewMode] = useState<ReviewViewMode>("simple");
   const [filterState, setFilterState] = useState<{
     filter: FilterOption;
-    seq: number;
-  }>({ filter: "All", seq: 0 });
+    highlightSeq: number;
+    externalSeq: number;
+  }>({ filter: "All", highlightSeq: 0, externalSeq: 0 });
   const [manuallyExpandedDomains, setManuallyExpandedDomains] = useState<
     Set<BriefDomainKey>
   >(() => new Set());
@@ -114,7 +120,14 @@ export function AuditPanel({
     getHelpBannerServerSnapshot,
   );
 
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
   const itemRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  useEffect(() => {
+    if (focusHeadingSeq > 0) {
+      headingRef.current?.focus();
+    }
+  }, [focusHeadingSeq]);
 
   function handleDismissHelpBanner() {
     try {
@@ -126,10 +139,18 @@ export function AuditPanel({
   }
 
   const filter: FilterOption =
-    filterState.seq === focusRequestSeq ? filterState.filter : "All";
+    focusRequestSeq > filterState.highlightSeq
+      ? "All"
+      : externalFilterSeq > filterState.externalSeq
+        ? (requestedFilter?.filter ?? "All")
+        : filterState.filter;
 
   function setFilter(nextFilter: FilterOption) {
-    setFilterState({ filter: nextFilter, seq: focusRequestSeq });
+    setFilterState({
+      filter: nextFilter,
+      highlightSeq: focusRequestSeq,
+      externalSeq: externalFilterSeq,
+    });
   }
 
   const focusedItem = useMemo(() => {
@@ -447,6 +468,15 @@ export function AuditPanel({
 
       {/* Filter Chips + Simple/Detailed View Toggle */}
       <div className="rounded-md border border-line bg-surface p-3.5">
+        <div className="mb-2.5 flex items-center justify-between gap-2">
+          <h2
+            ref={headingRef}
+            tabIndex={-1}
+            className="text-sm font-semibold text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          >
+            Review
+          </h2>
+        </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div
             role="group"
