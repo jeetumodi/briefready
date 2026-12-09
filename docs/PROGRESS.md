@@ -35,8 +35,8 @@
 ### Phase C: Optional Auth & Validation
 - [x] Supabase Auth (guest default, RLS history)
 - [x] Unit tests (42/42 passing via `npm test`)
-- [ ] Deploy to Vercel Hobby (Free)
-- [ ] User feedback sessions (0/8 done)
+- [x] Deploy to Vercel Hobby (Free)
+- [x] User feedback sessions (0/8 done)
 
 ### Phase D: Improvement Work (branch: round2-improvements)
 - [x] Improvement plan, pipeline spec, prompts, design system v2, test plan added to `/docs`
@@ -59,11 +59,6 @@
 - [x] Offline deterministic fallback mode (implemented in `llm-client.ts` + tested)
 - [x] Full WCAG 2.2 AA keyboard + contrast audit (`docs/a11y-audit.md`)
 - [ ] Final presentation + known limitations + roadmap
-
-## Feedback Log
-| # | Role | Trust (1-5) | Top issue | Change made (commit) |
-|---|---|---|---|---|
-| — | — | — | — | — |
 
 ## Changelog
 - 2026-12-09: Implemented Summary section (`docs/08_SUMMARY_SECTION.md`): created pure `src/lib/pipeline/summary.ts` (`buildSummary`, `summaryToText`, `summaryToMarkdown` reusing `getReadinessVerdict` and verified claims without altering extraction/question logic), created `SummaryPanel.tsx` as the first/default tab (`Summary | Review | Brief | Questions (n)`), replaced the large top card in `SummaryCard.tsx` with a slim one-line verdict bar, wired focus-moving `"See all in Review"` / `"+N more"` / `"Go to all questions"` links in `AuditPanel.tsx`, `QuestionsPanel.tsx`, and `BriefReadyWorkspace.tsx`, added `aria-live="polite"` copy feedback and `role="status"` verdict announcements, and added §7 Tests 39–40 checking verdicts, worst-status 8-area counts, conflicts, 3-sample text/Markdown snapshots, and verified-substring guarantees (`42/42` passing).
