@@ -3,6 +3,9 @@
 All notable changes to BriefReady are documented here for Round 2 and Round 3 judging verification.
 
 ## [Unreleased]
+### Changed — 2026-12-09 (Root README Overhaul from Docs & Verified Repo State)
+- Replaced scaffold `README.md` with project documentation synthesized from `docs/DECISIONS.md`, `docs/KNOWN_ISSUES.md`, `docs/README.md`, `docs/PROGRESS.md`, `docs/a11y-audit.md`, and live source inspection (`src/lib/pipeline/`, `src/components/workspace/`, `.env.example`, `package.json`), covering Verify-Before-Write flow, workspace tabs, architectural decisions, resolved vs open known issues, accepted limitations, local run commands, and exact env vars.
+
 ### Added — 2026-12-09 (Summary Section First Tab — `docs/08_SUMMARY_SECTION.md`)
 - Created `src/lib/pipeline/summary.ts` (`buildSummary`, `summaryToText`, `summaryToMarkdown`) as a pure, template-based module producing `SummaryModel` from verified claims and questions (reusing `getReadinessVerdict`, counting worst-status areas out of 8, extracting `D1`/`D2`/`F1`/`L1` quotes, conflict pairs, unsettled `T2`/`R3`/`R4`/`C1` scope risks including `Support after launch`, `offlineNotice`, `sinceReply`, and insufficient/all-clear states).
 - Created `src/components/workspace/SummaryPanel.tsx` implementing the full §2 layout (`Verdict` with `role="status"` + conflict/offline notices, `What the client asked for`, responsive 3-column `At a glance` status cards with icon + label + count and `"+N more"` links, `Scope risks — not mentioned`, `Ask these first`, optional `Since last time`, `Verification summary`, and `Copy summary` / `Copy summary Markdown` / `Copy brief` actions with `aria-live="polite"` feedback).
