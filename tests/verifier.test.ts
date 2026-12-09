@@ -50,6 +50,11 @@ import {
   verifyQuoteSpanWithReason,
 } from "../src/lib/pipeline/span-verifier.ts";
 import {
+  buildSummary,
+  summaryToMarkdown,
+  summaryToText,
+} from "../src/lib/pipeline/summary.ts";
+import {
   SaveBriefPayloadSchema,
   UpdateBriefPayloadSchema,
   deriveBriefTitle,
@@ -2811,9 +2816,10 @@ test("37. §2/§4 Simple-first UI helpers, pre-checked Ask first / unchecked Ask
   assert.ok(chatMsg.includes("Ask first"));
   assert.ok(!chatMsg.includes("Do you already have a logo and brand colours?"));
 
-  // Verify UI component sources contain zero jargon acronyms and all §4 disclosures/links exist.
+  // Verify UI component sources contain zero jargon acronyms and all §4/§8 disclosures/links exist.
   const uiFiles = [
     "src/components/workspace/SummaryCard.tsx",
+    "src/components/workspace/SummaryPanel.tsx",
     "src/components/workspace/AuditPanel.tsx",
     "src/components/workspace/BriefEditor.tsx",
     "src/components/workspace/QuestionsPanel.tsx",
@@ -2831,19 +2837,26 @@ test("37. §2/§4 Simple-first UI helpers, pre-checked Ask first / unchecked Ask
     assert.equal(hit, null, `Unexpected jargon "${hit?.[0]}" in ${rel}`);
   }
 
-  const summarySrc = fs.readFileSync(
+  const verdictBarSrc = fs.readFileSync(
     path.resolve("src/components/workspace/SummaryCard.tsx"),
     "utf8",
   );
-  assert.ok(summarySrc.includes("Verdict:"));
-  assert.ok(summarySrc.includes("Copy questions for client"));
-  assert.ok(summarySrc.includes("Copy brief"));
+  assert.ok(verdictBarSrc.includes("Verdict:"));
+  assert.ok(verdictBarSrc.includes("Copy questions"));
+
+  const summaryPanelSrc = fs.readFileSync(
+    path.resolve("src/components/workspace/SummaryPanel.tsx"),
+    "utf8",
+  );
+  assert.ok(summaryPanelSrc.includes("Copy questions for client"));
+  assert.ok(summaryPanelSrc.includes("Copy brief"));
+  assert.ok(summaryPanelSrc.includes("Copy summary"));
 
   const workspaceSrc = fs.readFileSync(
     path.resolve("src/components/workspace/BriefReadyWorkspace.tsx"),
     "utf8",
   );
-  assert.ok(workspaceSrc.includes("summaryData?.askFirstCount ?? 0"));
+  assert.ok(workspaceSrc.includes("summaryModel?.openP1 ?? 0"));
 
   const auditSrc = fs
     .readFileSync(path.resolve("src/components/workspace/AuditPanel.tsx"), "utf8")
@@ -2926,4 +2939,321 @@ test("38. Env model & key normalization strips accidental quotes/whitespace and 
   );
   assert.equal(seenGroqModel, "openai/gpt-oss-120b");
   assert.equal(groqRes.model, "openai/gpt-oss-120b");
+});
+
+test("39. §7 buildSummary verdict rules, worst-status 8-area counts, D1 wording, conflicts, scope risks, overrides, and edge cases", () => {
+  const conflictSource =
+    "Build a bakery website. We need 5 pages for the launch. Later: make it 10 pages. Delivery before June 15, 2027. Hosting is managed by our team.";
+  const smells = scanRequirementsSmells(conflictSource);
+
+  const conflictVerified = verifyAndAssemble({
+    displayText: conflictSource,
+    extraction: {
+      decisions: [
+        {
+          id: "D1",
+          settled: true,
+          quote: "bakery website",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "D2",
+          settled: true,
+          quote: "5 pages",
+          vague: false,
+          hedged: false,
+          conflict_quotes: ["5 pages", "10 pages"],
+        },
+        {
+          id: "L1",
+          settled: true,
+          quote: "June 15, 2027",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+        {
+          id: "T2",
+          settled: true,
+          quote: "Hosting is managed by our team",
+          vague: false,
+          hedged: false,
+          conflict_quotes: [],
+        },
+      ],
+      extra_items: [],
+    },
+    smells,
+    strippedUnicodeTags: 0,
+    escapedDelimiters: 0,
+    latencyMs: 5,
+    warnings: [],
+    provider: "gemini",
+    model: "gemini-3.5-flash-lite",
+  });
+
+  const model = buildSummary(conflictVerified, {
+    userOverriddenDomains: new Set(["timeline"]),
+    revisions: [{ resolved: 3, newConflicts: 1 }],
+  });
+
+  // Worst status per area: deliverables has both Confirmed ("bakery website") and Unclear (D2 conflict) -> Unclear!
+  assert.equal(
+    model.areas.counts.confirmed +
+      model.areas.counts.unclear +
+      model.areas.counts.missing,
+    8,
+  );
+  assert.equal(
+    model.areas.unclear.some((u) => u.domain === "deliverables"),
+    true,
+  );
+  assert.equal(
+    model.areas.confirmed.some((c) => c.domain === "deliverables"),
+    false,
+  );
+
+  // D1 confirmed primary quote + L1/T2 in also stated.
+  assert.equal(model.asked.primary?.text, "bakery website");
+  assert.ok(model.asked.also.some((q) => q.text === "June 15, 2027"));
+
+  // Conflict present and grounded in source.
+  assert.equal(model.conflicts.length, 1);
+  assert.equal(model.conflicts[0].quoteA, "5 pages");
+  assert.equal(model.conflicts[0].quoteB, "10 pages");
+  assert.ok(conflictSource.includes(model.conflicts[0].quoteA));
+  assert.ok(conflictSource.includes(model.conflicts[0].quoteB));
+
+  // Unsettled T2 is excluded; R3, R4 ("Support after launch"), and C1 remain.
+  assert.deepEqual(
+    model.scopeRisks.map((r) => r.id),
+    ["R3", "R4", "C1"],
+  );
+  assert.deepEqual(
+    model.scopeRisks.map((r) => r.label),
+    ["Revisions", "Support after launch", "Text/copy"],
+  );
+
+  // Overridden item annotation + optional Since last time.
+  const timelineConfirmed = model.areas.confirmed.find(
+    (c) => c.domain === "timeline",
+  );
+  assert.equal(timelineConfirmed?.userChanged, true);
+  assert.deepEqual(model.sinceReply, { resolved: 3, newConflicts: 1 });
+
+  // Verdict thresholds: 3+ P1 -> not_ready, 1 -> almost singular, 2 -> almost plural, 0 -> ready allClear.
+  assert.equal(model.verdict, "not_ready");
+  assert.equal(model.verdictLabel, "Not ready yet");
+
+  const oneP1 = buildSummary({
+    ...conflictVerified,
+    prioritized_questions: [
+      {
+        id: "q1",
+        priority: "P1",
+        domain: "budget",
+        question: "What budget range should I plan around?",
+        rationale: "Pricing alignment.",
+      },
+    ],
+  });
+  assert.equal(oneP1.verdict, "almost");
+  assert.equal(oneP1.reasonSentence, "1 thing needs an answer before you start.");
+
+  const twoP1 = buildSummary({
+    ...conflictVerified,
+    prioritized_questions: [
+      {
+        id: "q1",
+        priority: "P1",
+        domain: "budget",
+        question: "What budget range should I plan around?",
+        rationale: "Pricing.",
+      },
+      {
+        id: "q2",
+        priority: "P1",
+        domain: "content",
+        question: "Who will write the text for the pages?",
+        rationale: "Copy.",
+      },
+    ],
+  });
+  assert.equal(twoP1.verdict, "almost");
+  assert.equal(twoP1.reasonSentence, "2 things need an answer before you start.");
+
+  const allClear = buildSummary({
+    ...conflictVerified,
+    prioritized_questions: [],
+  });
+  assert.equal(allClear.verdict, "ready");
+  assert.equal(allClear.verdictLabel, "Ready to start");
+  assert.equal(allClear.allClear, true);
+  assert.equal(allClear.reasonSentence, "No open questions.");
+  assert.deepEqual(allClear.scopeRisks, []);
+  assert.deepEqual(allClear.topQuestions, []);
+
+  // D1 not confirmed wording + offline mode + 0 conflicts + insufficient text edge case.
+  const noD1 = buildSummary({
+    ...conflictVerified,
+    confirmed_items: conflictVerified.confirmed_items.filter(
+      (i) => i.decision_id !== "D1",
+    ),
+    unclear_items: [],
+    claims: conflictVerified.claims.filter(
+      (c) => c.decisionId !== "D1" && !c.smellTags.includes("conflict"),
+    ),
+    meta: { ...conflictVerified.meta, provider: "offline-fallback" },
+  });
+  assert.equal(noD1.asked.primary, undefined);
+  assert.equal(noD1.conflicts.length, 0);
+  assert.equal(noD1.trust.mode, "offline");
+  assert.equal(
+    noD1.offlineNotice,
+    "Offline mode: simpler results, still checked against the client's message.",
+  );
+  assert.ok(
+    summaryToText(noD1, { dateLabel: "2026-12-09" }).includes(
+      "The request doesn't clearly say what is being built.",
+    ),
+  );
+
+  const insufficient = buildSummary({
+    ...conflictVerified,
+    display_text: "Hi",
+    confirmed_items: [],
+    unclear_items: [],
+    claims: [],
+  });
+  assert.equal(insufficient.verdict, "insufficient");
+  assert.equal(
+    insufficient.reasonSentence,
+    "There isn't enough text to review yet. Add more detail from the client.",
+  );
+});
+
+test("40. §7 Synthetic sample text/Markdown snapshots, strict quote-in-source invariant, and SummaryPanel tab/focus/offline UI contracts", async () => {
+  for (const sample of SYNTHETIC_SAMPLES) {
+    const hygiene = sanitizeClientRequest(sample.text);
+    const smells = scanRequirementsSmells(hygiene.displayText);
+    const llm = await extractBriefSignals(
+      {
+        wrappedPrompt: hygiene.wrappedPrompt,
+        displayText: hygiene.displayText,
+        smells,
+      },
+      { geminiApiKey: "", groqApiKey: "", circuitBreaker: false },
+    );
+    const result = verifyAndAssemble({
+      displayText: hygiene.displayText,
+      extraction: llm.extraction,
+      smells,
+      strippedUnicodeTags: hygiene.strippedTagCount,
+      escapedDelimiters: hygiene.escapedDelimiterCount,
+      latencyMs: 5,
+      warnings: llm.warnings,
+      provider: llm.provider,
+      model: llm.model,
+    });
+
+    const summary = buildSummary(result);
+    assert.equal(
+      summary.areas.counts.confirmed +
+        summary.areas.counts.unclear +
+        summary.areas.counts.missing,
+      8,
+    );
+
+    // Every quote surfaced anywhere in SummaryModel MUST verify against its source.
+    if (summary.asked.primary) {
+      assert.ok(
+        verifyQuoteSpan(hygiene.displayText, summary.asked.primary.text),
+        `${sample.id}: primary quote not verified in source`,
+      );
+    }
+    for (const q of summary.asked.also) {
+      assert.ok(
+        verifyQuoteSpan(hygiene.displayText, q.text),
+        `${sample.id}: also-stated quote not verified in source`,
+      );
+    }
+    for (const u of summary.areas.unclear) {
+      assert.ok(
+        verifyQuoteSpan(hygiene.displayText, u.quote),
+        `${sample.id}: unclear quote not verified in source`,
+      );
+    }
+    for (const c of summary.conflicts) {
+      assert.ok(verifyQuoteSpan(hygiene.displayText, c.quoteA));
+      assert.ok(verifyQuoteSpan(hygiene.displayText, c.quoteB));
+    }
+
+    const plain = summaryToText(summary, { dateLabel: "2026-12-09" });
+    const md = summaryToMarkdown(summary, { dateLabel: "2026-12-09" });
+    assert.ok(plain.startsWith("BriefReady summary — 2026-12-09"));
+    assert.ok(md.startsWith("## BriefReady summary — 2026-12-09"));
+    assert.ok(plain.includes(summary.offlineNotice ?? ""));
+
+    // Every typographically quoted summary span (before Ask first questions) must be a verbatim source substring.
+    const summaryBodyBeforeQuestions = plain.split(/\nAsk first:\n|\nNo open questions\./)[0];
+    for (const match of summaryBodyBeforeQuestions.matchAll(/“([^”]+)”/g)) {
+      assert.ok(
+        verifyQuoteSpan(hygiene.displayText, match[1]) &&
+          hygiene.displayText.includes(match[1]),
+        `${sample.id}: plain summary quote “${match[1]}” missing from source`,
+      );
+    }
+  }
+
+  // UI component contract checks per §7.
+  const workspaceSrc = fs.readFileSync(
+    path.resolve("src/components/workspace/BriefReadyWorkspace.tsx"),
+    "utf8",
+  );
+  assert.ok(
+    workspaceSrc.includes('useState<WorkspaceTab>("summary")'),
+    "Summary must be the default tab",
+  );
+  assert.ok(
+    workspaceSrc.includes('setActiveTab("summary")') &&
+      workspaceSrc.includes('setMobileTab("summary")'),
+  );
+  // Summary appears before Review, Brief, and Questions in the desktop tab bar.
+  const summaryTabIdx = workspaceSrc.indexOf("<span>Summary</span>");
+  const reviewTabIdx = workspaceSrc.indexOf("<span>Review</span>", summaryTabIdx);
+  const briefTabIdx = workspaceSrc.indexOf("<span>Brief</span>", reviewTabIdx);
+  const questionsTabIdx = workspaceSrc.indexOf("<span>Questions</span>", briefTabIdx);
+  assert.ok(
+    summaryTabIdx > 0 &&
+      summaryTabIdx < reviewTabIdx &&
+      reviewTabIdx < briefTabIdx &&
+      briefTabIdx < questionsTabIdx,
+  );
+
+  const summaryPanelSrc = fs.readFileSync(
+    path.resolve("src/components/workspace/SummaryPanel.tsx"),
+    "utf8",
+  );
+  assert.ok(summaryPanelSrc.includes('role="status"'));
+  assert.ok(summaryPanelSrc.includes('aria-live="polite"'));
+  assert.ok(summaryPanelSrc.includes("See all in Review"));
+  assert.ok(summaryPanelSrc.includes("Go to all questions"));
+  assert.ok(summaryPanelSrc.includes("model.offlineNotice"));
+  assert.ok(summaryPanelSrc.includes("(changed by you)"));
+
+  const auditSrc = fs.readFileSync(
+    path.resolve("src/components/workspace/AuditPanel.tsx"),
+    "utf8",
+  );
+  assert.ok(auditSrc.includes("headingRef.current?.focus()"));
+  assert.ok(auditSrc.includes("focusHeadingSeq"));
+
+  const questionsSrc = fs.readFileSync(
+    path.resolve("src/components/workspace/QuestionsPanel.tsx"),
+    "utf8",
+  );
+  assert.ok(questionsSrc.includes("headingRef.current?.focus()"));
+  assert.ok(questionsSrc.includes("focusHeadingSeq"));
 });

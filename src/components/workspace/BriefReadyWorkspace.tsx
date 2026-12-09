@@ -6,6 +6,7 @@ import {
   ClipboardList,
   FileCheck2,
   FileText,
+  LayoutList,
   MessageSquareQuote,
   ShieldCheck,
 } from "lucide-react";
@@ -24,9 +25,9 @@ import {
   type VerifiedUnclearItem,
 } from "@/lib/pipeline/schema";
 import type { SmellMatch } from "@/lib/pipeline/smell-scanner";
+import { buildSummary } from "@/lib/pipeline/summary";
 import {
   computeReadinessSummary,
-  computeSummaryCardData,
   extractMissingDecisionsWithIds,
   filterIncludedQuestions,
   formatBriefAsPlainText,
@@ -46,10 +47,11 @@ import { QuestionsPanel } from "./QuestionsPanel";
 import { SourcePane } from "./SourcePane";
 import { StatusBadge } from "./StatusBadge";
 import { SummaryCard } from "./SummaryCard";
+import { SummaryPanel } from "./SummaryPanel";
 import { ThemeToggle } from "./ThemeToggle";
 import { TrustStrip } from "./TrustStrip";
 
-type WorkspaceTab = "audit" | "brief" | "questions";
+type WorkspaceTab = "summary" | "audit" | "brief" | "questions";
 type MobileWorkspaceTab = "source" | WorkspaceTab;
 
 function formatProviderLabel(meta: VerifiedAnalysisResult["meta"]): string {
@@ -109,18 +111,27 @@ export function BriefReadyWorkspace() {
   const [userAddedDomains, setUserAddedDomains] = useState<
     Set<BriefDomainKey>
   >(new Set());
+  const [reclassifiedDomains, setReclassifiedDomains] = useState<
+    Set<BriefDomainKey>
+  >(new Set());
   const [checklist, setChecklist] = useState<UiDeliverableChecklistItem[]>([]);
   const [questions, setQuestions] = useState<PrioritizedQuestion[]>([]);
   const [excludedQuestionIds, setExcludedQuestionIds] = useState<Set<string>>(
     new Set(),
   );
 
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>("audit");
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>("summary");
   const [mobileTab, setMobileTab] = useState<MobileWorkspaceTab>("source");
   const [activeHighlightId, setActiveHighlightId] = useState<string | null>(
     null,
   );
   const [auditFocusSeq, setAuditFocusSeq] = useState(0);
+  const [reviewHeadingFocusSeq, setReviewHeadingFocusSeq] = useState(0);
+  const [reviewRequestedFilter, setReviewRequestedFilter] = useState<{
+    filter: "All" | AuditStatus;
+    seq: number;
+  } | null>(null);
+  const [questionsHeadingFocusSeq, setQuestionsHeadingFocusSeq] = useState(0);
   const [questionFocusRequest, setQuestionFocusRequest] = useState<{
     domain: BriefDomainKey;
     seq: number;
@@ -148,17 +159,35 @@ export function BriefReadyWorkspace() {
     return () => controller.abort();
   }, []);
 
-  const summaryData = useMemo(
-    () =>
-      editableBrief
-        ? computeSummaryCardData({
-            brief: editableBrief,
-            questions,
-            claims: lastAnalysisResult?.claims ?? [],
-          })
-        : null,
-    [editableBrief, questions, lastAnalysisResult],
-  );
+  const summaryModel = useMemo(() => {
+    if (!lastAnalysisResult || !editableBrief) return null;
+    const overridden = new Set<BriefDomainKey>([
+      ...userAddedDomains,
+      ...reclassifiedDomains,
+    ]);
+    return buildSummary(lastAnalysisResult, {
+      brief: editableBrief,
+      confirmedItems,
+      unclearItems,
+      claims: lastAnalysisResult.claims,
+      questions,
+      excludedQuestionIds,
+      userOverriddenDomains: overridden,
+    });
+  }, [
+    lastAnalysisResult,
+    editableBrief,
+    confirmedItems,
+    unclearItems,
+    questions,
+    excludedQuestionIds,
+    userAddedDomains,
+    reclassifiedDomains,
+  ]);
+
+  const includedQuestionCount = useMemo(() => {
+    return filterIncludedQuestions(questions, excludedQuestionIds).length;
+  }, [questions, excludedQuestionIds]);
 
   const highlights: SourceHighlightSpan[] = useMemo(() => {
     const confirmedSpans: SourceHighlightSpan[] = confirmedItems.map((item) => ({
@@ -223,6 +252,7 @@ export function BriefReadyWorkspace() {
       setOriginalBrief(result.editable_brief);
       setManuallyEditedDomains(new Set());
       setUserAddedDomains(new Set());
+      setReclassifiedDomains(new Set());
       setChecklist(result.deliverables_checklist);
       setQuestions(result.prioritized_questions);
       setExcludedQuestionIds(
@@ -232,10 +262,13 @@ export function BriefReadyWorkspace() {
         result.confirmed_items[0]?.id ?? result.unclear_items[0]?.id ?? null,
       );
       setAuditFocusSeq(0);
+      setReviewHeadingFocusSeq(0);
+      setReviewRequestedFilter(null);
+      setQuestionsHeadingFocusSeq(0);
       setQuestionFocusRequest(null);
       setIsEditingInput(false);
-      setActiveTab("audit");
-      setMobileTab("audit");
+      setActiveTab("summary");
+      setMobileTab("summary");
       setLiveAnnouncement(
         `Analysis complete. ${result.stats.verified} quotes checked. ${nextReadiness.text}`,
       );
@@ -275,12 +308,17 @@ export function BriefReadyWorkspace() {
     setOriginalBrief(null);
     setManuallyEditedDomains(new Set());
     setUserAddedDomains(new Set());
+    setReclassifiedDomains(new Set());
     setChecklist([]);
     setQuestions([]);
     setExcludedQuestionIds(new Set());
     setActiveHighlightId(null);
     setAuditFocusSeq(0);
+    setReviewHeadingFocusSeq(0);
+    setReviewRequestedFilter(null);
+    setQuestionsHeadingFocusSeq(0);
     setQuestionFocusRequest(null);
+    setActiveTab("summary");
     setMobileTab("source");
     setLiveAnnouncement("Workspace cleared.");
   }
@@ -330,16 +368,20 @@ export function BriefReadyWorkspace() {
     let nextMissing = [...missingDecisions];
     let nextHighlightId = activeHighlightId;
     const nextUserAddedDomains = new Set(userAddedDomains);
+    let touchedDomain: BriefDomainKey | null = null;
 
     if (fromStatus === "Confirmed") {
       const target = nextConfirmed.find((i) => i.id === itemId);
       if (!target) return;
+      touchedDomain = target.domain;
       nextConfirmed = nextConfirmed.filter((i) => i.id !== itemId);
 
       if (toStatus === "Unclear") {
         nextUnclear.push({
           id: target.id,
+          ...(target.decision_id ? { decision_id: target.decision_id } : {}),
           source_quote: target.source_quote,
+          ...(target.source_id ? { source_id: target.source_id } : {}),
           domain: target.domain,
           summary: target.summary,
           ambiguity_reason: "Marked unclear during brief review.",
@@ -372,6 +414,7 @@ export function BriefReadyWorkspace() {
     } else if (fromStatus === "Unclear") {
       const target = nextUnclear.find((i) => i.id === itemId);
       if (!target) return;
+      touchedDomain = target.domain;
       nextUnclear = nextUnclear.filter((i) => i.id !== itemId);
 
       if (toStatus === "Confirmed") {
@@ -412,6 +455,7 @@ export function BriefReadyWorkspace() {
     } else if (fromStatus === "Missing") {
       const target = nextMissing.find((i) => i.id === itemId);
       if (!target?.verifiedSpan) return;
+      touchedDomain = target.domain;
       const span = target.verifiedSpan;
       nextMissing = nextMissing.filter((i) => i.id !== itemId);
       const restoredId = `restored-${Date.now()}`;
@@ -464,6 +508,13 @@ export function BriefReadyWorkspace() {
     setUnclearItems(nextUnclear);
     setMissingDecisions(nextMissing);
     setUserAddedDomains(nextUserAddedDomains);
+    if (touchedDomain) {
+      setReclassifiedDomains((prev) => {
+        const next = new Set(prev);
+        next.add(touchedDomain);
+        return next;
+      });
+    }
     setEditableBrief(synced.editable_brief);
     setChecklist([...synced.deliverables_checklist, ...manualChecklistRows]);
     setActiveHighlightId(nextHighlightId);
@@ -638,6 +689,20 @@ export function BriefReadyWorkspace() {
     });
   }
 
+  function handleSeeReviewFromSummary(filter: "All" | AuditStatus = "All") {
+    setActiveTab("audit");
+    setMobileTab("audit");
+    const nextSeq = Math.max(reviewHeadingFocusSeq, reviewRequestedFilter?.seq ?? 0) + 1;
+    setReviewRequestedFilter({ filter, seq: nextSeq });
+    setReviewHeadingFocusSeq((prev) => prev + 1);
+  }
+
+  function handleGoToQuestionsFromSummary() {
+    setActiveTab("questions");
+    setMobileTab("questions");
+    setQuestionsHeadingFocusSeq((prev) => prev + 1);
+  }
+
   function handleAskAboutDomain(domain: BriefDomainKey) {
     setActiveTab("questions");
     setMobileTab("questions");
@@ -658,6 +723,15 @@ export function BriefReadyWorkspace() {
       await navigator.clipboard.writeText(
         formatQuestionsForCopy(included, "email"),
       );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function handleCopySummaryText(text: string): Promise<boolean> {
+    try {
+      await navigator.clipboard.writeText(text);
       return true;
     } catch {
       return false;
@@ -691,6 +765,7 @@ export function BriefReadyWorkspace() {
     setOriginalBrief(analysis.editable_brief);
     setManuallyEditedDomains(new Set());
     setUserAddedDomains(new Set());
+    setReclassifiedDomains(new Set());
     setChecklist(record.deliverables_json);
     setQuestions(record.questions_json);
     setExcludedQuestionIds(
@@ -700,10 +775,13 @@ export function BriefReadyWorkspace() {
       analysis.confirmed_items[0]?.id ?? analysis.unclear_items[0]?.id ?? null,
     );
     setAuditFocusSeq(0);
+    setReviewHeadingFocusSeq(0);
+    setReviewRequestedFilter(null);
+    setQuestionsHeadingFocusSeq(0);
     setQuestionFocusRequest(null);
     setIsEditingInput(false);
-    setActiveTab("brief");
-    setMobileTab("brief");
+    setActiveTab("summary");
+    setMobileTab("summary");
     setErrorMessage(null);
     setLiveAnnouncement("Loaded saved project brief.");
   }
@@ -832,7 +910,7 @@ export function BriefReadyWorkspace() {
         id="main-workspace"
         className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 gap-5 px-4 py-5 sm:px-6 lg:grid-cols-12"
       >
-        {/* Mobile (< 1024px) Single-Pane 4-Tab Bar */}
+        {/* Mobile (< 1024px) Single-Pane 5-Tab Bar */}
         <nav
           aria-label="Mobile workspace sections"
           className="col-span-1 flex flex-wrap items-center gap-1 rounded-md border border-line bg-surface p-1.5 lg:hidden"
@@ -840,7 +918,7 @@ export function BriefReadyWorkspace() {
           <button
             type="button"
             onClick={() => setMobileTab("source")}
-            className={`inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold ${
+            className={`inline-flex min-h-[32px] min-w-fit flex-1 items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold ${
               mobileTab === "source"
                 ? "bg-primary text-on-primary"
                 : "text-ink-2 hover:bg-subtle hover:text-ink"
@@ -852,11 +930,28 @@ export function BriefReadyWorkspace() {
 
           <button
             type="button"
+            disabled={!hasResults}
+            onClick={() => {
+              setMobileTab("summary");
+              setActiveTab("summary");
+            }}
+            className={`inline-flex min-h-[32px] min-w-fit flex-1 items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
+              mobileTab === "summary"
+                ? "bg-primary text-on-primary"
+                : "text-ink-2 hover:bg-subtle hover:text-ink"
+            }`}
+          >
+            <LayoutList className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Summary</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               setMobileTab("audit");
               setActiveTab("audit");
             }}
-            className={`inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold ${
+            className={`inline-flex min-h-[32px] min-w-fit flex-1 items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold ${
               mobileTab === "audit"
                 ? "bg-primary text-on-primary"
                 : "text-ink-2 hover:bg-subtle hover:text-ink"
@@ -873,7 +968,7 @@ export function BriefReadyWorkspace() {
               setMobileTab("brief");
               setActiveTab("brief");
             }}
-            className={`inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
+            className={`inline-flex min-h-[32px] min-w-fit flex-1 items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
               mobileTab === "brief"
                 ? "bg-primary text-on-primary"
                 : "text-ink-2 hover:bg-subtle hover:text-ink"
@@ -890,7 +985,7 @@ export function BriefReadyWorkspace() {
               setMobileTab("questions");
               setActiveTab("questions");
             }}
-            className={`inline-flex min-h-[32px] flex-1 items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
+            className={`inline-flex min-h-[32px] min-w-fit flex-1 items-center justify-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
               mobileTab === "questions"
                 ? "bg-primary text-on-primary"
                 : "text-ink-2 hover:bg-subtle hover:text-ink"
@@ -898,7 +993,7 @@ export function BriefReadyWorkspace() {
           >
             <MessageSquareQuote className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Questions</span>
-            {hasResults && (
+            {hasResults && summaryModel && (
               <span
                 className={`rounded px-1.5 py-0.5 text-xs ${
                   mobileTab === "questions"
@@ -906,7 +1001,7 @@ export function BriefReadyWorkspace() {
                     : "bg-subtle text-ink"
                 }`}
               >
-                {summaryData?.askFirstCount ?? 0}
+                {summaryModel.openP1}
               </span>
             )}
           </button>
@@ -996,12 +1091,11 @@ export function BriefReadyWorkspace() {
             </section>
           ) : (
             <>
-              {summaryData && editableBrief && (
+              {summaryModel && editableBrief && (
                 <SummaryCard
-                  data={summaryData}
-                  hasQuestions={questions.length > 0}
+                  model={summaryModel}
+                  hasIncludedQuestions={includedQuestionCount > 0}
                   onCopyQuestions={handleCopySummaryQuestions}
-                  onCopyBrief={handleCopySummaryBrief}
                 />
               )}
 
@@ -1010,6 +1104,22 @@ export function BriefReadyWorkspace() {
                 aria-label="Workspace output views"
                 className="hidden flex-wrap items-center gap-1 rounded-md border border-line bg-surface p-1.5 lg:flex"
               >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("summary");
+                    setMobileTab("summary");
+                  }}
+                  className={`inline-flex min-h-[36px] items-center gap-2 rounded px-3 py-1.5 text-xs font-semibold ${
+                    activeTab === "summary"
+                      ? "bg-primary text-on-primary"
+                      : "text-ink-2 hover:bg-subtle hover:text-ink"
+                  }`}
+                >
+                  <LayoutList className="h-4 w-4" aria-hidden="true" />
+                  <span>Summary</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => {
@@ -1063,7 +1173,7 @@ export function BriefReadyWorkspace() {
                         : "bg-subtle text-ink"
                     }`}
                   >
-                    {summaryData?.askFirstCount ?? 0}
+                    {summaryModel?.openP1 ?? 0}
                   </span>
                 </button>
               </nav>
@@ -1078,6 +1188,18 @@ export function BriefReadyWorkspace() {
                 </div>
               )}
 
+              {activeTab === "summary" && summaryModel && (
+                <SummaryPanel
+                  model={summaryModel}
+                  hasIncludedQuestions={includedQuestionCount > 0}
+                  onSeeReview={handleSeeReviewFromSummary}
+                  onGoToQuestions={handleGoToQuestionsFromSummary}
+                  onCopyQuestions={handleCopySummaryQuestions}
+                  onCopySummary={handleCopySummaryText}
+                  onCopyBrief={handleCopySummaryBrief}
+                />
+              )}
+
               {activeTab === "audit" && (
                 <AuditPanel
                   confirmedItems={confirmedItems}
@@ -1087,6 +1209,8 @@ export function BriefReadyWorkspace() {
                   editableBrief={editableBrief ?? undefined}
                   activeHighlightId={activeHighlightId}
                   focusRequestSeq={auditFocusSeq}
+                  requestedFilter={reviewRequestedFilter}
+                  focusHeadingSeq={reviewHeadingFocusSeq}
                   onSelectHighlight={(id) => handleSelectHighlight(id, false)}
                   onReclassify={handleReclassify}
                 />
@@ -1114,6 +1238,7 @@ export function BriefReadyWorkspace() {
                   questions={questions}
                   excludedQuestionIds={excludedQuestionIds}
                   focusDomainRequest={questionFocusRequest}
+                  focusHeadingSeq={questionsHeadingFocusSeq}
                   onToggleIncludeQuestion={handleToggleIncludeQuestion}
                   onUpdateQuestion={handleUpdateQuestion}
                   onAddQuestion={handleAddQuestion}

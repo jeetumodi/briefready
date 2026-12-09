@@ -29,6 +29,7 @@ interface QuestionsPanelProps {
   questions: PrioritizedQuestion[];
   excludedQuestionIds: Set<string>;
   focusDomainRequest?: { domain: BriefDomainKey; seq: number } | null;
+  focusHeadingSeq?: number;
   onToggleIncludeQuestion: (id: string) => void;
   onUpdateQuestion: (
     id: string,
@@ -56,6 +57,7 @@ export function QuestionsPanel({
   questions,
   excludedQuestionIds,
   focusDomainRequest = null,
+  focusHeadingSeq = 0,
   onToggleIncludeQuestion,
   onUpdateQuestion,
   onAddQuestion,
@@ -75,7 +77,14 @@ export function QuestionsPanel({
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [dismissedHighlightSeq, setDismissedHighlightSeq] = useState(0);
 
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
   const cardRefs = useRef<Record<string, HTMLLIElement | null>>({});
+
+  useEffect(() => {
+    if (focusHeadingSeq > 0) {
+      headingRef.current?.focus();
+    }
+  }, [focusHeadingSeq]);
 
   const askFirstQuestions = useMemo(
     () => questions.filter((q) => q.priority === "P1"),
@@ -349,7 +358,13 @@ export function QuestionsPanel({
       <div className="rounded-md border border-line bg-surface px-4 py-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-semibold text-ink">Client questions</h3>
+            <h2
+              ref={headingRef}
+              tabIndex={-1}
+              className="text-sm font-semibold text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+            >
+              Client questions
+            </h2>
             <p className="text-xs text-ink-2">
               {includedAskFirstCount} to ask first · {includedAskLaterCount} to
               ask later ({includedQuestions.length} selected)
