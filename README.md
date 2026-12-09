@@ -38,35 +38,49 @@ BriefReady enforces a strict **Verify-Before-Write** boundary:
 
 ## Product Walkthrough & Screenshots
 
-Every screenshot below was captured live against [`http://localhost:3000`](http://localhost:3000) using built-in synthetic samples (`Half-Specified App Email` and `Vague Website DM`):
+Every screenshot below was captured live against [`http://localhost:3000`](http://localhost:3000), covering all built-in samples, all three readiness verdicts (`Ready to start`, `Almost ready`, `Not ready yet`), conflict detection, every workspace tab, Light/Dark themes, backup failover, and mobile layout:
 
-### 1. Paste Request & Onboarding Overview · 5-Second Summary (Light Mode)
+### 1. Start Workspace & Core `Not ready yet` Summary (Light Mode)
 
-| 1. Start Workspace & Privacy Guard | 2. Summary Tab (Default View After Analyze) |
+| 1. Start Workspace & Privacy Guard | 2. Summary Tab — `Not ready yet` (`Half-Specified App Email`, Live Gemini) |
 |---|---|
 | ![BriefReady initial workspace with privacy notice, 3 sample buttons, character counter, and Confirmed/Unclear/Missing explanation cards](./docs/screenshots/01-start-workspace.png) | ![BriefReady Summary tab in Light mode with dual-coded highlights, slim Verdict bar, 3-column At-a-glance area cards, Scope risks, and Ask these first](./docs/screenshots/02-summary-light.png) |
-| Guest Mode works immediately with a dismissible free-tier privacy warning, built-in samples, and clear definitions before running analysis. | Live Gemini (`gemini-3.5-flash-lite`) run: solid green vs dashed amber underlines map back to verified spans; `Verdict` + 8-area counts + `Scope risks` answer *"Can I start?"* in seconds. |
+| Guest Mode works immediately with a dismissible free-tier privacy warning, 3 synthetic samples, and clear definitions before analysis. | Live Gemini (`gemini-3.5-flash-lite`) run: solid green vs dashed amber underlines map to verified spans; Verdict + 8-area counts + Scope risks answer *"Can I start?"* in seconds. |
 
-### 2. Evidence Review (Simple 8-Area Accordion & Detailed Verification Inspector)
+### 2. Readiness Verdict Variations & Contradiction Detection
 
-| 3. Review Tab — 8-Area Accordion (`Simple`) | 4. Review Tab — Flat List (`Detailed`) & Verification Help |
+| 3. `Ready to start` Verdict (8/8 Areas Confirmed, Zero Open Questions) | 4. `Almost ready` Verdict + Conflict Alerts (Deadline & Budget Contradictions) |
+|---|---|
+| ![BriefReady Summary tab showing Ready to start verdict, 8 Confirmed areas, 23 verified quotes, and hidden scope-risk/question blocks](./docs/screenshots/09-verdict-ready-to-start.png) | ![BriefReady Summary tab showing Almost ready verdict with two highlighted deadline and budget conflict alerts and conflict clarification questions](./docs/screenshots/10-verdict-almost-ready-conflicts.png) |
+| When all 23 quotes check out with zero open blockers, `Questions` drops to `0` and Scope risks / Ask-first lists hide cleanly (`No open questions.`). | Contradictory deadline/budget statements stay quoted side-by-side (`“by May 10, 2027” vs “June 20, 2027”`) and generate targeted clarification questions. |
+
+### 3. Multi-Speaker Threads & Dark Mode Failover
+
+| 5. Slack Export Thread (`Messy Redesign Thread`) | 6. Dark Mode + Live Groq Failover (`Vague Website DM`) |
+|---|---|
+| ![BriefReady Summary tab analyzing multi-speaker Slack export thread with 3 Confirmed, 2 Unclear, and 3 Missing areas](./docs/screenshots/11-sample-messy-redesign-thread.png) | ![BriefReady Summary tab in Dark mode showing automatic failover to Groq backup model after a Gemini 503 unavailable error](./docs/screenshots/07-summary-dark-failover.png) |
+| Separates concrete scope (`3 case-study templates`, Notion copy status) from hedged terms (`"Budget around $2,500 if possible"`). | When Gemini returned `503 UNAVAILABLE`, BriefReady switched cleanly to Groq (`openai/gpt-oss-120b`) and still mechanically verified every displayed quote. |
+
+### 4. Evidence Review Views (`Simple` 8-Area Accordion & `Detailed` Inspector)
+
+| 7. Review Tab — 8-Area Accordion (`Simple`) | 8. Review Tab — Flat List (`Detailed`) & Verification Explainer |
 |---|---|
 | ![BriefReady Review tab showing attention-sorted 8-area accordion with Features & Scope expanded and Change status buttons](./docs/screenshots/03-review-accordion.png) | ![BriefReady Detailed Review list and expanded How quotes are checked explainer showing exact match counts and flagged vague phrases](./docs/screenshots/04-review-detailed-trust.png) |
-| Sorts attention-needed areas (`Unclear`, `Missing`) ahead of `Confirmed`, shows inline quotes and reasons, and supports reviewer reclassification (`Change status`). | Expanding **`How quotes are checked`** explains exact/formatted/near matches; **`Detailed`** reveals all 23 catalog findings alongside flagged vague terms (`"seamless"`, `"intuitive"`, `"if possible"`). |
+| Sorts attention-needed areas (`Unclear`, `Missing`) ahead of `Confirmed`, shows inline quotes and reasons, and supports manual reclassification (`Change status`). | Expanding **`How quotes are checked`** shows exact/formatted/near counts; **`Detailed`** inspects all 23 catalog decisions alongside flagged vague terms. |
 
-### 3. Confirmed-Only Project Brief · Friendly Client Follow-Up Questions
+### 5. Confirmed-Only Project Brief · Friendly Client Follow-Up Questions
 
-| 5. Brief Tab & Interactive Deliverables Checklist | 6. Questions Tab & Email Preview |
+| 9. Brief Tab & Interactive Deliverables Checklist | 10. Questions Tab & Friendly `Email` Message Preview |
 |---|---|
 | ![BriefReady Brief tab with verified Confirmed fields, locked To be confirmed lines with Ask about this links, and Deliverables checklist](./docs/screenshots/05-brief-editor.png) | ![BriefReady Questions tab showing Ask first pre-checked cards, collapsed Ask later section, and friendly email message preview](./docs/screenshots/06-questions-preview.png) |
-| Only verified quotes prefill editable brief fields; unstated/unclear domains stay `To be confirmed` with **`Ask about this`** jump links and `(TBC)` checklist items. | Default **`Ask first`** keeps messages short (`<= 5 + 1 bundled scope-risk question`), hides **`Ask later`** (`<= 7`) collapsed & unchecked, and formats ready-to-send **`Email` / `Chat` / `MD`** replies. |
+| Verified quotes prefill editable fields; unstated/unclear domains stay locked to `To be confirmed` with **`Ask about this`** jump links and `(TBC)` checklist rows. | Pre-checked **`Ask first`** keeps messages focused (`<= 5 + 1 bundled scope-risk question`), keeps **`Ask later`** (`<= 7`) collapsed, and formats **`Email` / `Chat` / `MD`** replies. |
 
-### 4. Dark Theme, Automatic Backup AI Failover & Mobile (`375px`) Layout
+### 6. Mobile Responsive Layout (`375 × 812`)
 
-| 7. Dark Mode + Live Groq Failover (Gemini `503` Recovery) | 8. Responsive Mobile Layout (`375 × 812`) |
-|---|---|
-| ![BriefReady Summary tab in Dark mode showing automatic failover to Groq backup model after a Gemini 503 unavailable error](./docs/screenshots/07-summary-dark-failover.png) | ![BriefReady responsive mobile layout at 375px width with stacked navigation tabs, slim Verdict bar, and zero overflow](./docs/screenshots/08-mobile-responsive.png) |
-| Live demonstration of resilience: when Gemini returned `503 UNAVAILABLE`, BriefReady switched to Groq (`openai/gpt-oss-120b`) and still verified every displayed quote. | Uses CSS-variable Light/Dark/System tokens (`>= 4.5:1` AA contrast), 5 mobile workspace tabs, sticky copy controls, and clean wrapping down to `320px–375px`. |
+| 11. Mobile Workspace Navigation & Sticky Controls (`375px`) |
+|---|
+| ![BriefReady responsive mobile layout at 375px width with stacked navigation tabs, slim Verdict bar, and zero overflow](./docs/screenshots/08-mobile-responsive.png) |
+| Uses semantic Light/Dark/System CSS-variable tokens (`>= 4.5:1` AA contrast), 5 mobile workspace tabs (`Source \| Summary \| Review \| Brief \| Questions`), and zero horizontal overflow down to `320px–375px`. |
 
 ---
 
