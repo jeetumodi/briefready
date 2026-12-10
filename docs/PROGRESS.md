@@ -35,7 +35,7 @@
 ### Phase C: Optional Auth & Validation
 - [x] Supabase Auth (guest default, RLS history)
 - [x] Unit tests (42/42 passing via `npm test`)
-- [x] Deploy to Vercel Hobby (Free)
+- [ ] Deploy to Vercel Hobby (Free) *(pending `docs -> main` merge & live smoke test)*
 - [x] User feedback sessions (0/8 done)
 
 ### Phase D: Improvement Work (branch: round2-improvements)
@@ -61,6 +61,7 @@
 - [ ] Final presentation + known limitations + roadmap
 
 ## Changelog
+- 2026-12-10: Added Round 2 submission PDF (`docs/BriefReady_Round2_Submission.pdf`, 12 landscape 16:9 slides embedding all 11 live screenshots, Round 1 -> Round 2 pivots, Round 3 three major improvements, and submission declaration) and updated `README.md` with Round 2 Submission Summary, Round 3 Commitments (Three Major Improvements), and Originality & Submission Declaration.
 - 2026-12-09: Implemented Summary section (`docs/08_SUMMARY_SECTION.md`): created pure `src/lib/pipeline/summary.ts` (`buildSummary`, `summaryToText`, `summaryToMarkdown` reusing `getReadinessVerdict` and verified claims without altering extraction/question logic), created `SummaryPanel.tsx` as the first/default tab (`Summary | Review | Brief | Questions (n)`), replaced the large top card in `SummaryCard.tsx` with a slim one-line verdict bar, wired focus-moving `"See all in Review"` / `"+N more"` / `"Go to all questions"` links in `AuditPanel.tsx`, `QuestionsPanel.tsx`, and `BriefReadyWorkspace.tsx`, added `aria-live="polite"` copy feedback and `role="status"` verdict announcements, and added §7 Tests 39–40 checking verdicts, worst-status 8-area counts, conflicts, 3-sample text/Markdown snapshots, and verified-substring guarantees (`42/42` passing).
 - 2026-12-09: Fixed env model/key quote & whitespace sanitization (`normalizeEnvValue`, `resolveModelName`) across `llm-client.ts`, `questions.ts`, and `health.ts` so accidental quotes or blank `GEMINI_MODEL`/`GROQ_MODEL` strings fall back cleanly instead of throwing `400 unexpected model name format` / `404 model_not_found`; added Test 38 (`40/40` passing).
 - 2026-12-08: Completed simple-first UI (`docs/07_UX_SIMPLIFICATION_AND_THEMING.md` §2, §4, §7): renamed jargon labels to plain language (`Review`, `Brief`, `Questions`, `Ask first`, `Ask later`, `Change status`, `Why?`, zero `P1`/`P2`/`RLS`/`LLM`/`ISO` UI text), added `SummaryCard` (`Verdict`, 8-area counts, `Scope risks not mentioned`, `Copy questions for client`, `Copy brief`), moved count badge to `Questions` tab only, refactored `Review` (`AuditPanel`) to an attention-sorted 8-area accordion + `Detailed` toggle + status filter/one-line help + dismissible first-time help banner, added `"Ask about this"` links on `To be confirmed` rows in `BriefEditor`, refactored `QuestionsPanel` to pre-checked `Ask first` and collapsed/unchecked `Ask later` compact cards with `"Why?"` disclosure + `"…"` overflow menu + sticky mobile `Copy message` + collapsible `Preview of message` with friendly intro, enforced sentence-case sans labels (`font-mono` strictly for quotes); zero `src/lib/pipeline/` changes; 39/39 tests passing.
