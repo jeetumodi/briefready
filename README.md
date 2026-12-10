@@ -15,12 +15,15 @@ Turn one unstructured client message into an evidence-grounded, editable project
 - [Product Walkthrough & Screenshots](#product-walkthrough--screenshots)
 - [Architecture & 3-Layer Verification Pipeline](#architecture--3-layer-verification-pipeline)
 - [Status of Named Improvements](#status-of-named-improvements)
+- [Round 2 Submission Summary](#round-2-submission-summary)
+- [Round 3 Commitments (Three Major Improvements)](#round-3-commitments-three-major-improvements)
 - [Key Architectural Decisions](#key-architectural-decisions)
 - [Known Issues & Accepted Limitations](#known-issues--accepted-limitations)
 - [Tech Stack & Project Layout](#tech-stack--project-layout)
 - [Run Locally](#run-locally)
 - [Environment Variables](#environment-variables)
 - [Documentation Index](#documentation-index)
+- [Originality & Submission Declaration](#originality--submission-declaration)
 
 ---
 
@@ -121,6 +124,37 @@ Tracked in [`docs/PROGRESS.md`](./docs/PROGRESS.md) and [`docs/00_PLAN_AND_GAPS.
 | **I1 — Verify-Before-Write** | Core complete: exact/normalized/fuzzy (`>= 0.92` + critical token check) quote verifier, discarded-claim tracking, Trust strip, Mode banner, pure Summary & Brief templates. *Pending: 20-request golden benchmark measurement (`T8`).* |
 | **I2 — Ambiguity & Conflict Engine** | Core rules active: vague terms, hedges, totality, relative dates (`ASAP`), `deferred` lexicon (`TBD`, `you decide`), and `conflict_quotes` verification (`T3` / deeper rule expansion planned). |
 | **I3 — Client-Reply Loop** | `SummaryModel.sinceReply` and `Since last time` UI block implemented; multi-source A/B verification tested in [`span-verifier.ts`](./src/lib/pipeline/span-verifier.ts). *Pending: Source-B reply paste flow and interactive change log (`T7`).* |
+
+---
+
+## Round 2 Submission Summary
+
+Concise judge-ready summary of what is shipped in Round 2 (expanded with screenshots, code links, and trade-offs below):
+
+| Submission Question | Concise Summary |
+|---|---|
+| **What was built & completed features** | Instant **Guest Mode** split-pane app (zero login required) converting messy client text (up to `10,000` chars) into: (1) a 5-second **Summary** verdict tab (`Ready to start`, `Almost ready`, `Not ready yet`), (2) clickable **dual-coded source highlights**, (3) a **Review** tab (`Simple` 8-area accordion + `Detailed` 23-decision inspector with `Change status` overrides and verification stats), (4) an editable **Confirmed-only Brief** (`To be confirmed` locks, `(TBC)` checklist, `Ask about this` links), and (5) deterministic **Questions** (`Ask first <= 5 + 1`, collapsed `Ask later <= 7`, `Why?` context, `Email`/`Chat`/`MD` preview). Includes 3 samples, Light/Dark/System themes, mobile 5-tab layout (`320px–375px`), `/api/health`, hashed IP rate limiting, and opt-in Supabase RLS history. |
+| **Technology & hard implementation details** | Next.js `16.5.0`, React `19.3.1`, TypeScript, Tailwind CSS `4.3.3` (zero gradients/shadows/blur), Zod, `@google/genai`, `groq-sdk`, optional `@supabase/ssr` + Upstash Redis REST, verified by `42/42` `node:test` contracts. Key engineering work: strict 6-stage `POST /api/analyze` pipeline (`hygiene` -> `rate-limit` -> `smell-scanner` -> `llm-client` -> `span-verifier` -> `questions`/`summary`), Gemini (`gemini-3.5-flash-lite`) -> Groq (`openai/gpt-oss-120b`) -> `deterministic-iso29148-v1` offline failover with 60s circuit breaker, and a character-level NFKC/Raw UTF-16 offset map in `span-verifier.ts` so `exact -> normalized -> >= 0.92` fuzzy matching preserves emoji/zero-width highlight positions while enforcing exact number/date/currency checks. |
+| **What changed since Round 1, and why** | 1. Replaced paid OpenAI/Gemini assumptions with a 3-tier free-tier failover chain + offline fallback after hitting `404`/`503` provider errors.<br>2. Replaced jargon-heavy flat audits (`P1/P2`, percentage scores, 12 default questions) with a default 5-second `Summary` tab, 8-area counts, plain labels, and focused `Ask first <= 5 + 1` caps.<br>3. Added deterministic `deferred` detection (`TBD`, `you decide`) with specific templates (`"pages TBD"`, `"ASAP"`), Light/Dark/System themes, optional Upstash limiting, `10,000`-char input cap, and `node:test` runner.<br>4. Kept Client-Reply UI, deep negation/count conflict rules, and golden benchmarks scoped cleanly into Round 3 while shipping verified core single-message analysis first. |
+| **What does not work yet (honest gaps)** | 1. **Unbuilt UI flows:** Interactive Client-Reply (`Source B`) paste box & diff UI (`T7`) and cross-sentence numeric/negation rules (`T3`) remain unbuilt (only backend/test foundations exist).<br>2. **Three minor UI glitches observed live:** Missing rows in `Review` expose catalog IDs (`F2:`, `P2 decision...`), backup banner shows raw provider error JSON, and bundled question `3.` nests inner `1./2./3.` numbering.<br>3. **Deploy/env & validation gaps:** Live Vercel URL (`docs -> main` merge) pending; Supabase auth/history returns `503` unless Supabase keys + `001_briefs_rls.sql` are configured; offline mode yields more `Missing` fields; `20`-request benchmark (`T8`), red-team script, `0/8` tester sessions, and NVDA screen-reader pass remain open; Windows local `npm run build` hits Turbopack `EACCES 127.0.0.1` (`eslint`/`tsc`/`dev`/`test` pass).<br>4. **Scope limits:** English-first, `10,000`-char cap, relative dates flagged only, web/app catalog, copy-paste only. |
+
+---
+
+## Round 3 Commitments (Three Major Improvements)
+
+Beyond cosmetic UI fixes, these are the **three substantial product and engineering improvements** scoped for Round 3 delivery:
+
+### Improvement 1 — Interactive Client-Reply Loop & Multi-Source Reconciliation (`I3` / `T7`)
+- **What it is:** Currently, BriefReady audits a single pasted client request (`Source A`), and although the pipeline includes two-source unit-test support and the `SummaryModel.sinceReply` slot, there is no interactive reply workflow yet. Round 3 will add a dual-source (`Request | Reply`) workspace and full `Source A + Source B` reconciliation pipeline: users paste the client's follow-up answers into `Source B`, quotes verify strictly against their own source while locking `Source A` citations and manual user edits, resolved `Missing`/`Unclear` decisions upgrade to `Confirmed (from reply)` with `[B:start–end]` offsets, `Source A` vs. `Source B` contradictions surface as `conflict` alerts, answered questions clear automatically, the readiness verdict updates live, and `Summary` / `Brief` display a transparent `Since last time` changelog (including optional Supabase revision history).
+- **What it changes for the user:** Turns BriefReady from a one-shot audit into a complete scope-closing workflow so teams go from messy initial message -> client answer -> settled, quote-cited final project brief with a clear record of what changed.
+
+### Improvement 2 — Deterministic Cross-Sentence Conflict & Linguistic Ambiguity Engine (`I2` / `T3`)
+- **What it is:** Upgrade deterministic checks beyond phrase-level lexicons using `Intl.Segmenter` sentence boundaries: `(number, noun)` lemma pair extraction to catch mismatched counts across sentences (`"single landing page"` vs. `"5 pages"`), boolean/polarity conflict rules (`"no login needed"` vs. `"admin dashboard with user roles"`), unquantified-scope detection (`"a few screens"`, `"several integrations"`), and negation guards (`"no rush"`, `"not modern"`) that model timeline flexibility accurately instead of misflagging negated phrasing — executing monotonically before/after LLM calls and inside offline fallback mode.
+- **What it changes for the user:** Surfaces hidden numerical, scope, and feature contradictions across long or multi-speaker threads even when AI APIs are offline, while cutting false ambiguity warnings on negated client phrasing.
+
+### Improvement 3 — 20-Case Golden Benchmark, Automated Red-Team Security Suite & Evidence-Backed Calibration (`I1` / `T8`)
+- **What it is:** Build a reproducible evaluation and security harness directly inside the repo: (1) a 20-request multi-domain golden dataset (`tests/golden/*.json` covering clear specs, ultra-vague DMs, hedged text, hidden contradictions, relative dates, mobile/marketing requests, messy Slack threads, and typo/Hinglish stress cases) paired with a benchmark runner reporting exact before/after metrics in `docs/benchmark-results.md` (targeting `>= 95%` exact quote verification, `0` displayed fabrications, `>= 90%` smell recall, `>= 80%` conflict detection, offline parity, and Vercel p95 latency); (2) an automated 12-case adversarial red-team test suite (`tests/redteam.test.ts` testing prompt injections, `</client_request>` XML delimiter breakouts, Unicode smuggling tags, XSS rendering, malformed JSON, and cross-user Supabase RLS isolation); and (3) empirical validation via `5–8` timed builder feedback sessions (logged with concrete product fixes in `docs/user-feedback.md`) plus a full NVDA screen-reader WCAG 2.2 AA verification pass (`docs/a11y-audit.md`).
+- **What it changes for the user:** Replaces qualitative confidence with measured real-world accuracy, security guarantees against hostile or malformed client pastes, predictable behavior under offline fallback or noisy phrasing, and verified keyboard/screen-reader accessibility before launch.
 
 ---
 
@@ -254,3 +288,11 @@ See [`.env.example`](./.env.example) for template values:
 | [`docs/08_SUMMARY_SECTION.md`](./docs/08_SUMMARY_SECTION.md) | First-tab Summary spec (`SummaryModel`, text/Markdown templates, accessibility) |
 | [`docs/a11y-audit.md`](./docs/a11y-audit.md) | Computed WCAG 2.2 AA contrast audit across Light & Dark themes |
 | [`docs/PROGRESS.md`](./docs/PROGRESS.md) & [`docs/CHANGELOG.md`](./docs/CHANGELOG.md) | Phase tracker and chronological engineering changelog |
+
+---
+
+## Originality & Submission Declaration
+
+- **Original Team Work:** BriefReady is the original work of **Team Loosers** (Solo Builder: **Jeetu Kumar**). All pipeline logic, mechanical quote verification, prompt contracts, workspace components, and test suites were written for this project, with standard frameworks and SDKs disclosed above (`Next.js`, `React`, `Tailwind CSS`, `Zod`, `@google/genai`, `groq-sdk`, `Supabase`, `lucide-react`, and optional `Upstash Redis`).
+- **Synthetic Data Only:** All built-in quick samples, automated unit tests, and submission screenshots ([`docs/screenshots/`](./docs/screenshots)) use synthetic requests (`D-025`); no confidential or third-party client messages are stored in this repository.
+- **Verified Claims Only:** Every feature, test result, and open issue reported in this README and the Round 2 submission pack reflects verified behavior observed directly in the repository without misrepresentation.
