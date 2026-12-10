@@ -4,7 +4,7 @@ All notable changes to BriefReady are documented here for Round 2 and Round 3 ju
 
 ## [Unreleased]
 ### Added — 2026-12-10 (Round 2 Submission PDF & Round 3 Commitments)
-- Generated `docs/BriefReady_Round2_Submission.pdf` (11 landscape `16:9` slides built from `README.md` and `docs/screenshots/01-start-workspace.png` through `11-sample-messy-redesign-thread.png`).
+- Generated `docs/BriefReady_Round2_Submission.pdf` (12 landscape `16:9` slides built from `README.md` and `docs/screenshots/01-start-workspace.png` through `11-sample-messy-redesign-thread.png`, including Round 1 -> Round 2 pivots, detailed Round 3 Three Major Improvements, and Originality & Submission Declaration).
 - Updated `README.md` with a **Round 2 Submission Summary** table (covering built features, tech/hard implementation details, Round 1 -> Round 2 changes, and honest gaps), structured **Round 3 Commitments (Three Major Improvements)** (`I3` Interactive Client-Reply Loop, `I2` Deterministic Cross-Sentence Conflict & Linguistic Ambiguity Engine, `I1` 20-Case Golden Benchmark & Automated Red-Team Security Suite with **What it is / What it changes for the user** detail), and the **Originality & Submission Declaration**.
 - Unchecked unverified Vercel deploy checkbox in `docs/PROGRESS.md` pending public live deployment verification.
 
